@@ -14,7 +14,7 @@ from emulators.core.auth import bearer_token
 from emulators.core.middleware import FaultRule
 from emulators.core.provider import Provider, ProviderContext
 
-from . import hooks, identity, routes
+from . import hooks, identity, payroll, routes
 from .common import BASE, ID_FIELDS, NOT_FOUND, problem, tenant_id
 from .journal import XeroJournal
 from .reports import NAMES
@@ -40,6 +40,7 @@ class XeroProvider(Provider):
 
     def seed(self, ctx: ProviderContext) -> None:
         seed(ctx)
+        payroll.seed(ctx)
 
     def error_body(self, status: int, code: str, message: str) -> Any:
         if status == 404:
@@ -152,6 +153,7 @@ class XeroProvider(Provider):
 
         identity.build(app, ctx)
         routes.build(app, ctx)
+        payroll.build(app, ctx)
 
 
 PROVIDER = XeroProvider()

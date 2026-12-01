@@ -1,0 +1,8 @@
+{
+  "version": "1.0.0",
+  "dependencies": {
+    "@twilio-alpha/mcp": "0.7.0"
+  },
+  "name": "emulators-mcp-twilio",
+  "private": true
+}

@@ -450,8 +450,19 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
         require_auth(request, ctx)
         account = check_account(ctx, account_sid, request)
         call = _call_or_404(ctx, account, sid)
-        record = _make_recording(ctx, call, int(call.get("duration") or 30))
-        return JSONResponse(render_recording(record, request, ctx), status_code=201)
+        if call["status"] != "in-progress":
+            raise fail(400, 21220, "Call is not in progress")
+        record = build_recording(
+            sid_="RE" + ctx.ids.hex(32),
+            account_sid=account,
+            call_sid=sid,
+            created=ctx.clock.now(),
+            duration_s=0,
+            status="in-progress",
+        )
+        record["source"] = "StartCallRecordingAPI"
+        ctx.store.collection("recordings").put(record)
+        return JSONResponse(render_recording(record, request, ctx), status_code=200)
 
     def call_recording_or_404(account: str, account_sid: str, sid: str, rec_sid: str) -> Record:
         _call_or_404(ctx, account, sid)
@@ -468,10 +479,12 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.delete(calls_base + "/{sid}/Recordings/{rec_sid}.json")
     async def delete_call_recording(request: Request, account_sid: str, sid: str, rec_sid: str) -> Response:
+        from emulators.providers.twilio.resources import delete_recording
+
         require_auth(request, ctx)
         account = check_account(ctx, account_sid, request)
         call_recording_or_404(account, account_sid, sid, rec_sid)
-        ctx.store.collection("recordings").delete(rec_sid)
+        delete_recording(ctx, account, rec_sid)
         return Response(status_code=204)
 
     rec_base = f"/{API_VERSION}/Accounts/{{account_sid}}/Recordings"
@@ -495,10 +508,12 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.delete(rec_base + "/{sid}.json")
     async def delete_recording(request: Request, account_sid: str, sid: str) -> Response:
+        from emulators.providers.twilio.resources import delete_recording as remove_recording
+
         require_auth(request, ctx)
         account = check_account(ctx, account_sid, request)
         _recording_or_404(ctx, account, sid)
-        ctx.store.collection("recordings").delete(sid)
+        remove_recording(ctx, account, sid)
         return Response(status_code=204)
 
     @app.get(rec_base + "/{sid}.wav")

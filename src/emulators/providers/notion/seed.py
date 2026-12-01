@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from datetime import timedelta
 from typing import Any
 
@@ -17,6 +18,7 @@ from emulators.providers.notion.common import (
     person_id,
     policy,
     rich_text,
+    title_of,
 )
 from emulators.providers.notion.properties import schema, values
 
@@ -485,3 +487,17 @@ def seed(ctx: ProviderContext) -> None:
         )
         for i, paragraph in enumerate(doc.paragraphs):
             block(ctx, item, "paragraph", {"rich_text": rich_text(paragraph), "color": "default"}, str(i))
+    # Templates use the same schema and ACL as their data source, and are not query rows.
+    for source in ctx.store["data_sources"]:
+        candidates = [p for p in ctx.store["pages"] if p["parent"].get("data_source_id") == source["id"]]
+        source["_templates"] = []
+        for index, original in enumerate(candidates[:2]):
+            template = copy.deepcopy(original)
+            template["id"] = sid("template", original["id"])
+            template["_children"] = []
+            template["has_children"] = False
+            template["_template"] = True
+            ctx.store["pages"].put(template)
+            source["_templates"].append(
+                {"id": template["id"], "name": title_of(template), "is_default": index == 0}
+            )
