@@ -164,6 +164,7 @@ async def test_clients_see_only_files_shared_with_them(box):
 
 
 async def test_pending_invitations_grant_nothing_until_accepted_and_expiry_revokes_access(box):
+    box.hub.clock.freeze(box.hub.world.anchor)
     clients = await box.externals()
     pending = None
     for user in clients:
