@@ -17,6 +17,7 @@ from emulators.providers.salesforce import (
     rest_query,
     rest_sobjects,
     soap,
+    streaming,
 )
 from emulators.providers.salesforce.auth import authenticate, count_call, limit_info
 from emulators.providers.salesforce.common import (
@@ -59,6 +60,7 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
         module.register(api)
     oauth.register(app, ctx, org)
     soap.register(app, ctx, org)
+    streaming.register(app, ctx, org)
 
     @app.api_route(
         "/services/apexrest/{path:path}",
@@ -130,6 +132,9 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
             )
         resp.headers["Sforce-Limit-Info"] = limit_info(org, limit)
         if resp.status < 400 and txn.events:
+            parts = tail.strip("/").split("/")
+            if len(parts) in (2, 3) and parts[0] == "sobjects" and method in ("POST", "PATCH", "DELETE"):
+                streaming.publish(ctx, org, txn, session, parts[1])
             await notifier.flush(txn.events)
         out = render(resp)
         if request.method == "HEAD":
