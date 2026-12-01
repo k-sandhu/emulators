@@ -12,6 +12,7 @@ from .common import OBJECT_IDS, PRIVATE_TOKEN, all_scopes, numeric_id, stamp
 from .definitions import deal_calculated, seed_definitions
 
 STAGE_MAP = {
+    "Prospecting": "appointmentscheduled",
     "Qualification": "qualifiedtobuy",
     "Needs Analysis": "presentationscheduled",
     "Proposal/Price Quote": "decisionmakerboughtin",

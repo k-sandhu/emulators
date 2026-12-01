@@ -114,6 +114,9 @@ def test_stripe(emulator_intercept):
 
 ## The synthetic world
 
+Optional independently installed industry example packs can replace the default world;
+see [data plugins](docs/data-plugins.md) for installation, selection, and limitations.
+
 ```bash
 uv run emulators world            # summary + vendor ids (tenant, realm, account sids…)
 uv run emulators world people     # 133 people: employees (org chart), client and vendor contacts

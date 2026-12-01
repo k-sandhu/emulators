@@ -42,6 +42,7 @@ def _hub(args: argparse.Namespace) -> Any:
         providers=providers,
         seed=getattr(args, "seed", None),
         anchor=getattr(args, "anchor", None),
+        data_plugin=getattr(args, "data_plugin", None),
         webhook_mode=getattr(args, "webhook_mode", None),
     )
 
@@ -187,7 +188,11 @@ def _jsonable(value: Any) -> Any:
 
 
 def cmd_info(args: argparse.Namespace) -> int:
-    hub = _hub(argparse.Namespace(providers=args.provider, seed=None, anchor=None, webhook_mode=None))
+    hub = _hub(
+        argparse.Namespace(
+            providers=args.provider, seed=None, anchor=None, webhook_mode=None, data_plugin=args.data_plugin
+        )
+    )
     info = {name: ctx.provider.info(ctx) for name, ctx in hub.contexts.items()}
     print(json.dumps(info, indent=2, default=str))
     return 0
@@ -197,10 +202,12 @@ def cmd_world(args: argparse.Namespace) -> int:
     from datetime import UTC, datetime
 
     from emulators.core.clock import parse_instant
-    from emulators.world.generator import build_world
+    from emulators.core.data_plugins import load_world, selected_plugin
 
     anchor = parse_instant(args.anchor) if args.anchor else datetime.now(UTC)
-    world = build_world(args.seed or os.environ.get("EMULATORS_SEED", "emulators"), anchor)
+    world = load_world(
+        selected_plugin(args.data_plugin), args.seed or os.environ.get("EMULATORS_SEED", "emulators"), anchor
+    )
     section = args.section
     if section is None:
         print(f"{world.org.name} ({world.org.domain}) — seed {world.seed!r}, anchor {world.anchor.date()}")
@@ -243,6 +250,14 @@ def cmd_world(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_data_plugins(args: argparse.Namespace) -> int:
+    from emulators.core.data_plugins import list_data_plugins
+
+    for name in list_data_plugins():
+        print(name)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="emulators", description="High-fidelity SaaS API emulators.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -274,12 +289,14 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--certs-dir", default=os.environ.get("EMULATORS_CERTS_DIR", ".emulators/certs"))
     serve.add_argument("--seed", default=None)
     serve.add_argument("--anchor", default=None, help="world anchor date, e.g. 2026-10-01")
+    serve.add_argument("--data-plugin", default=None, help="installed synthetic data pack (default: halcyon)")
     serve.add_argument("--webhook-mode", choices=["async", "sync", "manual"], default=None)
     serve.add_argument("--log-level", default=os.environ.get("EMULATORS_LOG_LEVEL", "warning"))
     serve.add_argument("--access-log", action="store_true")
     serve.set_defaults(func=cmd_serve)
 
     sub.add_parser("list", help="list providers").set_defaults(func=cmd_list)
+    sub.add_parser("data-plugins", help="list installed data packs").set_defaults(func=cmd_data_plugins)
     topologies = sub.add_parser("topologies", help="list or inspect installed topology descriptors")
     topologies.add_argument("id", nargs="?")
     topologies.add_argument("--json", action="store_true")
@@ -295,6 +312,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     info = sub.add_parser("info", help="credentials, actions and seeded data per provider")
     info.add_argument("provider", nargs="?", default=None)
+    info.add_argument("--data-plugin", default=None)
     info.set_defaults(func=cmd_info)
 
     world = sub.add_parser("world", help="inspect the synthetic organisation")
@@ -302,17 +320,19 @@ def build_parser() -> argparse.ArgumentParser:
     world.add_argument("--json", action="store_true")
     world.add_argument("--seed", default=None)
     world.add_argument("--anchor", default=os.environ.get("EMULATORS_ANCHOR"))
+    world.add_argument("--data-plugin", default=None)
     world.set_defaults(func=cmd_world)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    from emulators.core.data_plugins import DataPluginError
     from emulators.topologies import TopologyError
 
+    args = build_parser().parse_args(argv)
     try:
         return int(args.func(args) or 0)
-    except TopologyError as exc:
+    except (DataPluginError, TopologyError) as exc:
         print(f"emulators: {exc}", file=sys.stderr)
         return 2
 
