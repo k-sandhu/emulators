@@ -2,9 +2,8 @@
 
 A topology describes which provider emulators a fictional company uses, the roles they play,
 and the directed integration contracts between those roles. Selecting one starts exactly its
-providers. A topology is independent of the organization and records in a data pack; a future
-installation can combine an appropriate industry data pack with a selected topology when that
-pack's loader is available. The default world and default provider selection remain unchanged.
+providers. Select a [company fixture](../company-fixtures.md) separately to control
+the fictional organization and records available in those providers.
 
 The optional reference package is a separate Python distribution; it is not included in the base
 wheel. Build and install it into the same environment as `emulators`:
@@ -16,6 +15,12 @@ uv pip install --no-deps dist/topologies/emulators_reference_topologies-0.1.0-py
 uv run --no-sync emulators topologies
 uv run --no-sync emulators topologies regional-freight --json
 uv run --no-sync emulators serve --topology regional-freight --no-provider-ports
+```
+
+With both wheels installed, run the freight topology against a repeatable regional freight dataset:
+
+```bash
+uv run --no-sync emulators serve --topology regional-freight --data-plugin harbor-freight-regional --seed demo --anchor 2026-10-16 --no-provider-ports
 ```
 
 `--no-sync` keeps the separately installed package in the environment. An ordinary `uv run`

@@ -1,0 +1,149 @@
+[birchline-advisory]
+name = "Birchline Advisory Partners"
+industry = "Professional services"
+employees = 65
+clients = 44
+department_weights = ["advisory", "advisory", "audit", "tax"]
+client_suffixes = ["Industries", "Consulting", "Group"]
+activities = ["Controls walkthrough", "Advisory review", "Governance workshop"]
+document_kinds = ["docx", "pdf", "md", "csv"]
+invoices_per_client = 2
+case_frequency = 4
+meeting_platform = "teams"
+
+[harbor-freight-small]
+name = "Harbor Route Freight"
+industry = "Freight brokerage"
+employees = 60
+clients = 40
+department_weights = ["finance", "finance", "advisory", "it"]
+client_suffixes = ["Distribution", "Cold Chain", "Wholesale"]
+activities = ["Lane capacity planning", "Delivery exception review", "Proof-of-delivery audit"]
+document_kinds = ["pdf", "csv"]
+invoices_per_client = 3
+case_frequency = 1
+meeting_platform = "zoom"
+team_size = 8
+distributed_offices = true
+
+[harbor-freight-regional]
+name = "Harbor Route Freight"
+industry = "Freight brokerage"
+employees = 160
+clients = 110
+department_weights = ["finance", "finance", "advisory", "it"]
+client_suffixes = ["Distribution", "Cold Chain", "Wholesale"]
+activities = ["Lane capacity planning", "Delivery exception review", "Proof-of-delivery audit"]
+document_kinds = ["pdf", "csv"]
+invoices_per_client = 3
+case_frequency = 1
+meeting_platform = "zoom"
+team_size = 8
+distributed_offices = true
+
+[meridian-software-growth]
+name = "Meridian Workflow Software"
+industry = "B2B software"
+employees = 140
+clients = 85
+department_weights = ["it", "it", "growth", "advisory"]
+client_suffixes = ["Systems", "Digital", "Technologies"]
+activities = ["Customer onboarding", "Renewal planning", "Application integration review"]
+document_kinds = ["md", "docx", "csv"]
+invoices_per_client = 2
+case_frequency = 2
+meeting_platform = "meet"
+team_size = 10
+distributed_offices = true
+
+[meridian-software-enterprise]
+name = "Meridian Workflow Software"
+industry = "B2B software"
+employees = 320
+clients = 220
+department_weights = ["it", "it", "growth", "advisory"]
+client_suffixes = ["Systems", "Digital", "Technologies"]
+activities = ["Customer onboarding", "Renewal planning", "Application integration review"]
+document_kinds = ["md", "docx", "csv"]
+invoices_per_client = 2
+case_frequency = 2
+meeting_platform = "meet"
+team_size = 10
+distributed_offices = true
+
+[copperleaf-retail]
+name = "Copperleaf Market Group"
+industry = "Retail"
+employees = 245
+clients = 185
+department_weights = ["finance", "growth", "growth", "it"]
+client_suffixes = ["Markets", "Stores", "Merchants"]
+activities = ["Stock replenishment", "Promotional settlement", "Returns reconciliation"]
+document_kinds = ["csv", "pdf"]
+invoices_per_client = 5
+case_frequency = 1
+meeting_platform = "meet"
+team_size = 12
+distributed_offices = true
+history_days = 160
+
+[foundry-manufacturing]
+name = "North Foundry Components"
+industry = "Manufacturing"
+employees = 480
+clients = 260
+department_weights = ["finance", "advisory", "advisory", "it"]
+client_suffixes = ["Fabrication", "Assembly Works", "Components"]
+activities = ["Production schedule review", "Supplier quality review", "Backorder reconciliation"]
+document_kinds = ["pdf", "docx", "csv"]
+invoices_per_client = 6
+case_frequency = 3
+meeting_platform = "teams"
+team_size = 14
+distributed_offices = true
+history_days = 365
+
+[lakeshore-health-admin]
+name = "Lakeshore Health Operations"
+industry = "Healthcare administration"
+employees = 210
+clients = 120
+department_weights = ["finance", "audit", "it", "it"]
+client_suffixes = ["Health Network", "Care Offices", "Medical Services"]
+activities = ["Vendor credentialing review", "Supply purchasing review", "Facilities readiness review"]
+document_kinds = ["pdf", "docx", "csv"]
+invoices_per_client = 2
+case_frequency = 2
+meeting_platform = "teams"
+team_size = 7
+distributed_offices = true
+history_days = 250
+
+[riverspan-college]
+name = "Riverspan College Services"
+industry = "Higher education"
+employees = 115
+clients = 72
+department_weights = ["finance", "growth", "advisory", "it", "it"]
+client_suffixes = ["Colleges", "Learning Centre", "Education Foundation"]
+activities = ["Campus equipment procurement", "Term readiness review", "Campus access rollout"]
+document_kinds = ["pdf", "docx", "md"]
+invoices_per_client = 3
+case_frequency = 2
+meeting_platform = "zoom"
+team_size = 6
+history_days = 270
+
+[juniper-nonprofit]
+name = "Juniper Community Initiative"
+industry = "Nonprofit"
+employees = 50
+clients = 35
+department_weights = ["advisory", "growth", "growth", "finance"]
+client_suffixes = ["Community Centre", "Foundation", "Outreach"]
+activities = ["Grant milestone review", "Volunteer intake planning", "Community partner reporting"]
+document_kinds = ["pdf", "csv", "md"]
+invoices_per_client = 1
+case_frequency = 5
+meeting_platform = "meet"
+history_days = 220
