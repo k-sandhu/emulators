@@ -52,6 +52,7 @@ class GoogleProvider(Provider):
         "content.googleapis.com",
         "docs.googleapis.com",
         "sheets.googleapis.com",
+        "slides.googleapis.com",
         "pubsub.googleapis.com",
         "drive.google.com",
         "docs.google.com",
