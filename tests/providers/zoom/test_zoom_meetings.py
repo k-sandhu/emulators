@@ -50,10 +50,12 @@ async def test_list_my_meetings_shape_ids_and_uuids(
     assert leading.startswith("/") and "//" in double
 
 
-async def test_list_types_and_date_window(zoom: httpx.AsyncClient, maya: dict[str, str]) -> None:
+async def test_list_types_and_date_window(zoom: httpx.AsyncClient, ctx: Any) -> None:
     def params(**kw: Any) -> dict[str, Any]:
         return kw
 
+    ctx.clock.freeze(ctx.world.anchor + timedelta(hours=12))
+    maya = await token_for(zoom, MAYA)
     previous = (
         await zoom.get(f"{V2}/users/me/meetings", headers=maya, params=params(type="previous_meetings"))
     ).json()
