@@ -7,7 +7,9 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import product
+from re import fullmatch
 
+from emulators.world.documents import EXTENSION_TO_MIME
 from emulators.world.generator import build_world
 from emulators.world.model import (
     Client,
@@ -49,6 +51,10 @@ FIRST_NAMES = (
     "Leandro",
     "Jun",
     "Priya",
+    "Alma",
+    "Dara",
+    "Idris",
+    "Suri",
 )
 LAST_NAMES = (
     "Hale",
@@ -91,6 +97,34 @@ class CompanyProfile:
     meeting_platform: Platform
     team_size: int = 0
     distributed_offices: bool = False
+    history_days: int = 105
+
+    def __post_init__(self) -> None:
+        if not fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", self.key) or len(self.key) > 48:
+            raise ValueError("Company profile keys must be short, lowercase DNS labels.")
+        if not all(isinstance(value, str) and value.strip() for value in (self.name, self.industry)):
+            raise ValueError("A company profile requires a name and an industry.")
+        if not all((self.department_weights, self.client_suffixes, self.activities)):
+            raise ValueError("A company profile requires departments, client names, and activities.")
+        for field, minimum in (
+            ("employees", 1),
+            ("clients", 1),
+            ("invoices_per_client", 0),
+            ("case_frequency", 1),
+            ("team_size", 0),
+            ("history_days", 2),
+        ):
+            value = getattr(self, field)
+            if type(value) is not int or value < minimum:
+                raise ValueError(f"{field} must be an integer of at least {minimum}.")
+        if not isinstance(self.distributed_offices, bool):
+            raise ValueError("distributed_offices must be a boolean.")
+        if self.meeting_platform not in ("teams", "zoom", "meet"):
+            raise ValueError("Unknown meeting platform.")
+        if len(set(self.document_kinds)) != len(self.document_kinds) or any(
+            kind not in EXTENSION_TO_MIME for kind in self.document_kinds
+        ):
+            raise ValueError("Document kinds must be distinct supported extensions.")
 
 
 def build_company(profile: CompanyProfile, seed: str, anchor: datetime) -> World:
@@ -98,10 +132,6 @@ def build_company(profile: CompanyProfile, seed: str, anchor: datetime) -> World
     world = deepcopy(build_world(f"{seed}/company/{profile.key}", anchor))
     if profile.employees < len(world.active_employees) or profile.clients < len(world.clients):
         raise ValueError("Company size cannot omit records required by the base providers.")
-    if not all((profile.department_weights, profile.client_suffixes, profile.activities)):
-        raise ValueError("A company profile requires departments, client names, and activities.")
-    if profile.invoices_per_client < 0 or profile.case_frequency < 1 or profile.team_size < 0:
-        raise ValueError("Invoice volume and team size cannot be negative. Case frequency must be positive.")
     available_departments = {department.id for department in world.departments}
     if invalid := set(profile.department_weights) - available_departments:
         raise ValueError(f"Unknown departments in {profile.key}: {sorted(invalid)}")
@@ -289,7 +319,7 @@ def _add_activity(
 ) -> None:
     activity = rng.choice(profile.activities)
     staffer = rng.choice(staff)
-    when = world.anchor + timedelta(days=-rng.randint(2, 105), hours=14)
+    when = world.anchor + timedelta(days=-rng.randint(2, profile.history_days), hours=14)
     engagement = Engagement(
         id=f"e-company-{ordinal}",
         client_id=client.id,
@@ -370,10 +400,13 @@ def _add_activity(
                 kind=kind,
                 title=engagement.name,
                 paragraphs=(
-                    f"Prepared for {client.name}.",
-                    "Confirm the next milestone and assign an owner.",
+                    f"Prepared for {client.name} on {when:%Y-%m-%d}.",
+                    f"{staffer.display_name} will coordinate {activity.lower()} with {contact.display_name}.",
                 ),
-                table=(("Milestone", "Status"), ("Planning review", "Complete"), ("Follow-up", "Pending")),
+                table=(
+                    ("Activity", "Account", "Coordinator", "Review date"),
+                    (activity, client.name, staffer.display_name, f"{when:%Y-%m-%d}"),
+                ),
                 owner_id=owner.id,
                 created=when,
                 modified=when + timedelta(minutes=5),

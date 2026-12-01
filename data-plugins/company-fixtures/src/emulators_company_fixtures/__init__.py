@@ -1,81 +1,44 @@
-"""Five company profiles using the same linked-world generator."""
+"""Company presets exposed through the emulator data plugin contract."""
 
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import datetime
-
-from emulators.world.model import World
+import tomllib
+from functools import partial
+from importlib.resources import files
 
 from .generator import CompanyProfile, build_company
 
-ADVISORY = CompanyProfile(
-    key="birchline-advisory",
-    name="Birchline Advisory Partners",
-    industry="Professional services",
-    employees=65,
-    clients=44,
-    department_weights=("advisory", "advisory", "audit", "tax"),
-    client_suffixes=("Industries", "Consulting", "Group"),
-    activities=("Controls walkthrough", "Advisory review", "Governance workshop"),
-    document_kinds=("docx", "pdf", "md", "csv"),
-    invoices_per_client=2,
-    case_frequency=4,
-    meeting_platform="teams",
-)
-
-FREIGHT = CompanyProfile(
-    key="harbor-freight-regional",
-    name="Harbor Route Freight",
-    industry="Freight brokerage",
-    employees=160,
-    clients=110,
-    department_weights=("finance", "finance", "advisory", "it"),
-    client_suffixes=("Distribution", "Cold Chain", "Wholesale"),
-    activities=("Lane capacity planning", "Delivery exception review", "Proof-of-delivery audit"),
-    document_kinds=("pdf", "csv"),
-    invoices_per_client=3,
-    case_frequency=1,
-    meeting_platform="zoom",
-    team_size=8,
-    distributed_offices=True,
-)
-
-SOFTWARE = CompanyProfile(
-    key="meridian-software-enterprise",
-    name="Meridian Workflow Software",
-    industry="B2B software",
-    employees=320,
-    clients=220,
-    department_weights=("it", "it", "growth", "advisory"),
-    client_suffixes=("Systems", "Digital", "Technologies"),
-    activities=("Customer onboarding", "Renewal planning", "Application integration review"),
-    document_kinds=("md", "docx", "csv"),
-    invoices_per_client=2,
-    case_frequency=2,
-    meeting_platform="meet",
-    team_size=10,
-    distributed_offices=True,
-)
+_TUPLE_FIELDS = ("department_weights", "client_suffixes", "activities", "document_kinds")
 
 
-def advisory(seed: str, anchor: datetime) -> World:
-    return build_company(ADVISORY, seed, anchor)
+def parse_profiles(source: str) -> dict[str, CompanyProfile]:
+    """Read company definitions from TOML into immutable profiles."""
+    catalog = tomllib.loads(source)
+    profiles = {}
+    for key, settings in catalog.items():
+        if not isinstance(settings, dict):
+            raise ValueError(f"Expected a company table for {key}")
+        for field in _TUPLE_FIELDS:
+            values = settings.get(field)
+            if not isinstance(values, list) or not all(isinstance(value, str) and value for value in values):
+                raise ValueError(f"Company {key} requires an array of strings for {field}")
+            settings[field] = tuple(values)
+        try:
+            profiles[key] = CompanyProfile(key=key, **settings)
+        except TypeError as exc:
+            raise ValueError(f"Invalid company profile {key}: {exc}") from exc
+    return profiles
 
 
-def freight_small(seed: str, anchor: datetime) -> World:
-    return build_company(replace(FREIGHT, key="harbor-freight-small", employees=60, clients=40), seed, anchor)
+PROFILES = parse_profiles(files(__package__).joinpath("profiles.toml").read_text(encoding="utf-8"))
 
-
-def freight_regional(seed: str, anchor: datetime) -> World:
-    return build_company(FREIGHT, seed, anchor)
-
-
-def software_growth(seed: str, anchor: datetime) -> World:
-    return build_company(
-        replace(SOFTWARE, key="meridian-software-growth", employees=140, clients=85), seed, anchor
-    )
-
-
-def software_enterprise(seed: str, anchor: datetime) -> World:
-    return build_company(SOFTWARE, seed, anchor)
+advisory = partial(build_company, PROFILES["birchline-advisory"])
+freight_small = partial(build_company, PROFILES["harbor-freight-small"])
+freight_regional = partial(build_company, PROFILES["harbor-freight-regional"])
+software_growth = partial(build_company, PROFILES["meridian-software-growth"])
+software_enterprise = partial(build_company, PROFILES["meridian-software-enterprise"])
+retail = partial(build_company, PROFILES["copperleaf-retail"])
+manufacturing = partial(build_company, PROFILES["foundry-manufacturing"])
+health_network = partial(build_company, PROFILES["lakeshore-health-admin"])
+education = partial(build_company, PROFILES["riverspan-college"])
+nonprofit = partial(build_company, PROFILES["juniper-nonprofit"])

@@ -1,8 +1,7 @@
 # Company fixture catalog
 
-This optional package adds five fictional company profiles. The same
-deterministic generator grows the existing linked world to each size and
-varies the work across industries.
+This optional package ships ten fictional company profiles across eight industries.
+One deterministic generator builds the records from the profile, seed, and anchor date.
 
 | Data plugin | Company | Active staff | Customers and prospects | Generated work |
 | --- | --- | ---: | ---: | --- |
@@ -11,14 +10,21 @@ varies the work across industries.
 | `harbor-freight-regional` | Harbor Route Freight | 160 | 110 | A larger version of the same freight operation |
 | `meridian-software-growth` | Meridian Workflow Software | 140 | 85 | Customer onboarding, renewals, and software integrations |
 | `meridian-software-enterprise` | Meridian Workflow Software | 320 | 220 | Higher customer, staff, and billing volume |
+| `copperleaf-retail` | Copperleaf Market Group | 245 | 185 | Stock replenishment, promotional settlements, and returns |
+| `foundry-manufacturing` | North Foundry Components | 480 | 260 | Production schedules, supplier quality, and a year of billing activity |
+| `lakeshore-health-admin` | Lakeshore Health Operations | 210 | 120 | Vendor, supply, and facilities administration |
+| `riverspan-college` | Riverspan College Services | 115 | 72 | Campus procurement, term readiness, and access rollouts |
+| `juniper-nonprofit` | Juniper Community Initiative | 50 | 35 | Grant milestones, volunteer planning, and partner reporting |
 
 The core emulator continues to provide Halcyon Advisory Group as its default.
 The profiles preserve the reference records required by existing providers and
 add new staff, group memberships, personal spaces, clients, contacts,
 engagements, CRM deals, support cases, files, meetings, invoices, and payments.
 Staff department weights, office distribution, team sizes, meeting platform,
-case frequency, document mix, and invoice volume differ by profile. Some original reference records and
-provider-specific labels retain the advisory theme.
+activity date range, case frequency, document mix, and invoice volume differ
+by profile. Some original reference records and provider-specific labels
+retain the advisory theme. The healthcare and education profiles cover
+administrative workflows using fictional contacts.
 
 ## Install and select
 
@@ -39,11 +45,16 @@ is the same.
 
 ## Add a profile
 
-Create another `CompanyProfile` in the optional package and register a named
-factory in its `emulators.data_plugins` entry points. The generator uses the
-profile's population targets and weights to produce records at startup. Each
-fact uses IDs of people, customers, items, and engagements from the same world.
-There is no large snapshot to maintain.
+Copy an entry in [profiles.toml](../data-plugins/company-fixtures/src/emulators_company_fixtures/profiles.toml).
+Change the profile key, headcount, account count, department weights, and
+workflows. Register a bound factory in the package's `emulators.data_plugins`
+entry points. The generator uses those parameters to link people, customers,
+items, and engagements at startup.
+
+For your own plugin wheel, `parse_profiles(toml_text)` and
+`build_company(profile, seed, anchor)` are available from
+`emulators_company_fixtures`. You can ship your own profile TOML with the wheel
+and have its entry point call the same generator.
 
 The starting template sets the current minimum size. See
 [the data plugin author contract](data-plugins.md) for the input and output

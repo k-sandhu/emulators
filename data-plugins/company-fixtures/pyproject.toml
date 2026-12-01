@@ -15,6 +15,11 @@ harbor-freight-small = "emulators_company_fixtures:freight_small"
 harbor-freight-regional = "emulators_company_fixtures:freight_regional"
 meridian-software-growth = "emulators_company_fixtures:software_growth"
 meridian-software-enterprise = "emulators_company_fixtures:software_enterprise"
+copperleaf-retail = "emulators_company_fixtures:retail"
+foundry-manufacturing = "emulators_company_fixtures:manufacturing"
+lakeshore-health-admin = "emulators_company_fixtures:health_network"
+riverspan-college = "emulators_company_fixtures:education"
+juniper-nonprofit = "emulators_company_fixtures:nonprofit"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/emulators_company_fixtures"]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from collections import defaultdict
 from datetime import UTC, datetime
 from importlib import import_module, metadata
@@ -34,6 +35,11 @@ def company_fixtures(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         ("freight_regional", 160, 110),
         ("software_growth", 140, 85),
         ("software_enterprise", 320, 220),
+        ("retail", 245, 185),
+        ("manufacturing", 480, 260),
+        ("health_network", 210, 120),
+        ("education", 115, 72),
+        ("nonprofit", 50, 35),
     ],
 )
 def test_each_size_preserves_operational_links(
@@ -100,6 +106,33 @@ def test_output_is_deterministic_and_worlds_are_isolated(company_fixtures: Modul
     baseline = build_world(first.seed, ANCHOR)
     assert baseline.org.name == "Halcyon Advisory Group"
     assert len(baseline.active_employees) == 45
+
+
+def test_catalog_and_distribution_agree(company_fixtures: ModuleType) -> None:
+    with (PACKAGE_PATH.parent / "pyproject.toml").open("rb") as stream:
+        entries = tomllib.load(stream)["project"]["entry-points"][data_plugins.GROUP]
+    assert set(entries) == set(company_fixtures.PROFILES)
+    for key, value in entries.items():
+        factory = metadata.EntryPoint(name=key, value=value, group=data_plugins.GROUP).load()
+        assert factory.args == (company_fixtures.PROFILES[key],)
+
+
+def test_config_changes_shape_without_new_generator_code(company_fixtures: ModuleType) -> None:
+    source = (PACKAGE_PATH / "emulators_company_fixtures" / "profiles.toml").read_text(encoding="utf-8")
+    custom = source.replace("[foundry-manufacturing]", "[custom-foundry]").replace(
+        "invoices_per_client = 6", "invoices_per_client = 0"
+    )
+    profiles = company_fixtures.parse_profiles(custom)
+    assert profiles["custom-foundry"].invoices_per_client == 0
+    world = company_fixtures.build_company(profiles["custom-foundry"], "fixture-test", ANCHOR)
+    assert len(world.active_employees) == 480
+    assert len(world.clients) == 260
+    assert all(not invoice.id.startswith("inv-company-") for invoice in world.invoices)
+    manufacturing = [meeting for meeting in world.meetings if meeting.id.startswith("m-company-")]
+    assert all(meeting.platform == "teams" for meeting in manufacturing)
+    assert min(meeting.start for meeting in manufacturing).year == 2025
+    with pytest.raises(ValueError, match="employees must be an integer"):
+        company_fixtures.parse_profiles(custom.replace("employees = 480", 'employees = "large"'))
 
 
 async def test_freight_profile_seeds_real_provider_reads(
