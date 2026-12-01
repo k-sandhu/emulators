@@ -486,7 +486,7 @@ def after_change(ctx: ProviderContext) -> None:
             refresh_hierarchy(ctx, entity, record, {str(record["Id"])})
     previous = {
         (entity, r["Id"]): (r.get("Balance"), copy.deepcopy(r.get("LinkedTxn")))
-        for entity in ("Invoice", "Bill")
+        for entity in ("Invoice", "Bill", "CreditMemo")
         for r in collection(ctx, entity)
         if not r.get("_deleted")
     }

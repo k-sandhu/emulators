@@ -333,7 +333,7 @@ whose arrival date has passed.
 ## Known gaps
 
 - Card payments only: no bank debits, wallets, payment links, Connect account
-  management, transfers, application fees, live mode, real card network processing,
+  features beyond the basic account and transfer subset below, application fees, live mode, real card network processing,
   Radar, Terminal, or tax calculation. Browser pages are minimal local fixtures.
 - Optional coupons, promotion codes, and credit notes are not implemented.
   Prices support integer per-unit amounts; fractional unit amounts, tiers,
@@ -402,3 +402,19 @@ Audit references also include [Connect OAuth](https://docs.stripe.com/connect/oa
 [subscription item updates](https://docs.stripe.com/api/subscription_items/update),
 [invoice item updates](https://docs.stripe.com/api/invoiceitems/update), and
 [test clock advance limits](https://docs.stripe.com/api/test_clocks/advance).
+
+
+## Connect accounts and transfers
+
+The platform can create, list, retrieve, update basic profile fields, and delete connected accounts
+through `/v1/accounts`; created accounts begin with inactive transfers. The local action
+`activate_connected_account` with `{"account":"acct_..."}` simulates onboarding for a test.
+`POST /v1/transfers` accepts a positive integer `amount`, `currency=usd`, active `destination`,
+and optional `description`, `metadata`, and `transfer_group`; available platform funds are
+required. The transfer and its platform debit and connected-account credit are deterministic local
+records. Form-encoded requests and the standard idempotency middleware apply. `Stripe-Account`
+is accepted for `/v1/account`, `/v1/balance`, and read-only transfer/balance-transaction access
+with isolated balances; creating transfers from a connected account is not implemented. Source
+transactions, non-card source types, reversals, credit notes, full onboarding and non-USD transfer
+balances remain unsupported. See Stripe's [transfer](https://docs.stripe.com/api/transfers/create)
+and [account](https://docs.stripe.com/api/accounts/create) references.

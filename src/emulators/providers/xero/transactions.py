@@ -318,7 +318,16 @@ def save_invoice(
         old
         and (old.get("AmountPaid", 0) or old.get("AmountCredited", 0))
         and any(
-            k in value for k in ["LineItems", "LineAmountTypes", "Contact", "Type", "Date", "CurrencyCode"]
+            k in value
+            for k in [
+                "LineItems",
+                "LineAmountTypes",
+                "Contact",
+                "Type",
+                "Date",
+                "CurrencyCode",
+                "CurrencyRate",
+            ]
         )
     ):
         validation("Paid or credited invoices cannot have their financial details changed.", record)
@@ -326,9 +335,23 @@ def save_invoice(
         validation("Remove payments and credit allocations before voiding.", record)
     record["Contact"] = contact_ref(ctx, tenant, record.get("Contact"))
     record.setdefault("CurrencyCode", "USD")
-    if record["CurrencyCode"] != "USD":
-        validation("This emulator supports transaction posting in USD only.")
-    record["CurrencyRate"] = 1.0
+    currency = record["CurrencyCode"]
+    rates = {"USD": Decimal("1"), "CAD": Decimal("1.25"), "GBP": Decimal("0.8")}
+    if currency not in rates:
+        validation("CurrencyCode must be USD, CAD or GBP.")
+    if resource != "Invoices" and currency != "USD":
+        validation("Foreign currency is supported for invoices only.")
+    if (
+        old
+        and "CurrencyCode" in value
+        and value["CurrencyCode"] != old.get("CurrencyCode")
+        and "CurrencyRate" not in value
+    ):
+        record["CurrencyRate"] = rates[currency]
+    rate = number(record.get("CurrencyRate", rates[currency]), "CurrencyRate")
+    if rate < Decimal("0.00000001") or rate > Decimal("1000000") or (currency == "USD" and rate != 1):
+        validation("CurrencyRate must be positive and base currency requires rate 1.")
+    record["CurrencyRate"] = float(rate)
     dates(ctx, record, ["Date", "ExpiryDate"] if resource == "Quotes" else ["Date", "DueDate"])
     if "DueDate" not in record and resource == "Invoices":
         record["DueDate"] = msdate(instant(record["Date"]) + timedelta(days=30))
@@ -413,6 +436,12 @@ def save_payment(
     if amount <= 0 or amount > invoice["AmountDue"]:
         validation("The payment amount must be positive and cannot exceed the amount outstanding.", value)
     account = account_ref(ctx, tenant, value.get("Account"), payment=True)
+    bank = find(ctx, "Accounts", tenant, account["AccountID"])
+    if bank.get("CurrencyCode", "USD") != "USD":
+        validation("Only base-currency payment accounts are supported.")
+    rate = number(value.get("CurrencyRate", invoice.get("CurrencyRate", 1)), "CurrencyRate")
+    if rate != Decimal(str(invoice.get("CurrencyRate", 1))) or "BankAmount" in value:
+        validation("Only payments at the invoice rate without BankAmount are supported.")
     if value.get("Status", "AUTHORISED") != "AUTHORISED":
         validation("The payment Status is not valid.")
     record = {
@@ -421,7 +450,7 @@ def save_payment(
         "Account": account,
         "Invoice": {k: invoice[k] for k in ["InvoiceID", "InvoiceNumber", "Type", "Contact"]},
         "Reference": value.get("Reference", ""),
-        "CurrencyRate": 1.0,
+        "CurrencyRate": float(rate),
         "IsReconciled": bool(value.get("IsReconciled", False)),
         "Status": "AUTHORISED",
         "PaymentType": "ACCRECPAYMENT" if invoice["Type"] == "ACCREC" else "ACCPAYPAYMENT",

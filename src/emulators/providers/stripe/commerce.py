@@ -774,6 +774,8 @@ class CommerceAPI(BillingAPI):
     def balance(self) -> Record:
         buckets: dict[str, dict[str, int]] = {"available": {}, "pending": {}}
         for txn in self.ctx.store.collection("balance_transactions"):
+            if txn.get("_account") != self.connected_account:
+                continue
             status = (
                 "available"
                 if txn["available_on"] <= self.now or txn["type"] in {"payout", "payout_cancel"}

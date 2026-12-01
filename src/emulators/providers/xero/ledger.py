@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from emulators.core.provider import ProviderContext
@@ -19,6 +19,24 @@ class Posting:
     code: str
     amount: Decimal  # Debits positive, credits negative.
     tracking: list[dict[str, Any]]
+
+
+def home(value: Any, rate: Any) -> Decimal:
+    return (Decimal(str(value)) / Decimal(str(rate))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def invoice_home_total(invoice: dict[str, Any]) -> Decimal:
+    rate = invoice.get("CurrencyRate", 1)
+    total = Decimal(0)
+    for line in invoice["LineItems"]:
+        if "AccountCode" not in line:
+            continue
+        net = Decimal(str(line["LineAmount"]))
+        tax = Decimal(str(line["TaxAmount"]))
+        if invoice["LineAmountTypes"] == "Inclusive":
+            net -= tax
+        total += home(net, rate) + home(tax, rate)
+    return total
 
 
 def postings(ctx: ProviderContext, tenant: str) -> list[Posting]:
@@ -44,6 +62,7 @@ def postings(ctx: ProviderContext, tenant: str) -> list[Posting]:
             credit = resource == "CreditNotes"
             purchase = kind in {"ACCPAY", "ACCPAYCREDIT", "SPEND"}
             sign = Decimal(1 if purchase != credit else -1)
+            rate = record.get("CurrencyRate", 1) if resource == "Invoices" else 1
             for line in record["LineItems"]:
                 if "AccountCode" not in line:
                     continue
@@ -51,8 +70,10 @@ def postings(ctx: ProviderContext, tenant: str) -> list[Posting]:
                 net = Decimal(str(line["LineAmount"]))
                 if record["LineAmountTypes"] == "Inclusive":
                     net -= Decimal(str(line["TaxAmount"]))
-                add(day, line["AccountCode"], net * sign, track)
-                add(day, "2300", Decimal(str(line["TaxAmount"])) * sign, track)
+                home_net = home(net, rate)
+                home_tax = home(line["TaxAmount"], rate)
+                add(day, line["AccountCode"], home_net * sign, track)
+                add(day, "2300", home_tax * sign, track)
                 control = (
                     record["BankAccount"]["Code"]
                     if resource == "BankTransactions"
@@ -63,10 +84,13 @@ def postings(ctx: ProviderContext, tenant: str) -> list[Posting]:
                 add(
                     day,
                     control,
-                    -(net + Decimal(str(line["TaxAmount"]))) * sign,
+                    -(home_net + home_tax) * sign,
                     track,
                 )
-    for payment in rows(ctx, "Payments", tenant):
+    applied: dict[str, Decimal] = defaultdict(Decimal)
+    converted: dict[str, Decimal] = defaultdict(Decimal)
+    payments = sorted(rows(ctx, "Payments", tenant), key=lambda p: (instant(p["Date"]), p["PaymentID"]))
+    for payment in payments:
         if payment["Status"] != "AUTHORISED":
             continue
         day = instant(payment["Date"]).date()
@@ -77,8 +101,20 @@ def postings(ctx: ProviderContext, tenant: str) -> list[Posting]:
         if not invoice or invoice["Status"] not in {"AUTHORISED", "PAID"}:
             continue
         sign = Decimal(1 if invoice["Type"] == "ACCREC" else -1)
-        add(day, payment["Account"]["Code"], Decimal(str(payment["Amount"])) * sign)
-        add(day, "1100" if invoice["Type"] == "ACCREC" else "2000", -Decimal(str(payment["Amount"])) * sign)
+        original = Decimal(str(invoice["Total"]))
+        iid = invoice["InvoiceID"]
+        applied[iid] += Decimal(str(payment["Amount"]))
+        cumulative = (
+            (invoice_home_total(invoice) * applied[iid] / original).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if original
+            else Decimal(0)
+        )
+        amount = cumulative - converted[iid]
+        converted[iid] = cumulative
+        add(day, payment["Account"]["Code"], amount * sign)
+        add(day, "1100" if invoice["Type"] == "ACCREC" else "2000", -amount * sign)
     for transfer in rows(ctx, "BankTransfers", tenant):
         if transfer.get("Status") == "DELETED":
             continue
@@ -143,6 +179,15 @@ def invoice_due(
             if a["Invoice"]["InvoiceID"] == invoice["InvoiceID"] and instant(a["Date"]).date() <= day
         )
     )
+    if invoice.get("CurrencyCode", "USD") != "USD":
+        gross = invoice_home_total(invoice)
+        total = Decimal(str(invoice["Total"]))
+        home_paid = (
+            (gross * Decimal(str(paid)) / total).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if total
+            else Decimal(0)
+        )
+        return float(gross - home_paid), float(home_paid), 0.0
     return money(invoice["Total"] - paid - credited), paid, credited
 
 

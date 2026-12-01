@@ -362,6 +362,7 @@ def build(app: FastAPI, ctx: ProviderContext) -> None:
                     invoice["Status"] != "AUTHORISED"
                     or credit["Contact"]["ContactID"] != invoice["Contact"]["ContactID"]
                     or credit["Type"] != invoice["Type"] + "CREDIT"
+                    or credit.get("CurrencyCode", "USD") != invoice.get("CurrencyCode", "USD")
                 ):
                     validation("The allocation invoice must be authorised and match contact and type.")
                 if amount <= 0 or amount > credit["RemainingCredit"] or amount > invoice["AmountDue"]:

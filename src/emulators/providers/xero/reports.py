@@ -12,7 +12,7 @@ from fastapi import Request
 from emulators.core.provider import ProviderContext
 
 from .common import envelope, find, instant, missing, money, msdate, rows, validation
-from .ledger import Posting, balances, invoice_due, postings
+from .ledger import Posting, balances, home, invoice_due, invoice_home_total, postings
 
 NAMES = {
     "ProfitAndLoss": "Profit and Loss",
@@ -247,7 +247,7 @@ def aged(
         if issue < start:
             opening += Decimal(str(due))
             continue
-        values = [invoice["Total"], paid, credited, due]
+        values = [invoice_home_total(invoice), paid, credited, due]
         totals = [a + Decimal(str(b)) for a, b in zip(totals, values, strict=True)]
         overdue = (cutoff - instant(invoice["DueDate"]).date()).days
         record = row(
@@ -347,7 +347,9 @@ def executive_summary(
                     Decimal(0),
                 ),
                 "Number of invoices issued": Decimal(len(issued)),
-                "Average value of invoices": sum((Decimal(str(i["SubTotal"])) for i in issued), Decimal(0))
+                "Average value of invoices": sum(
+                    (home(i["SubTotal"], i.get("CurrencyRate", 1)) for i in issued), Decimal(0)
+                )
                 / len(issued)
                 if issued
                 else Decimal(0),

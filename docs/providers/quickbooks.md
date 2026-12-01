@@ -232,7 +232,7 @@ batches. There is no URL validation handshake. Retries preserve the signed body.
   error bodies are JSON only, and the XML shape is a faithful field-for-field
   projection rather than Intuit's exact per-entity XSD ordering.
 - Cash-basis P&L supports linked Invoice/Payment and Bill/BillPayment allocations
-  plus immediate sales receipts/purchases. Credit applications, unapplied cash income,
+  plus immediate sales receipts/purchases and the zero-cash credit allocation below. Other credit applications, unapplied cash income,
   cash-basis balance sheets and tax-specific reporting adjustments are not complete.
 - BalanceSheet/TrialBalance dimension filters, historical edit/deletion reconstruction,
   and credit-memo aging are not complete. NoReportData is not inferred for every report.
@@ -282,3 +282,13 @@ webhook filtering, reports and SDK flows.
 Latest provider validation: 129 QuickBooks provider tests and 7 QuickBooks SDK tests
 passed using `uv run --frozen pytest`; Ruff lint and formatting checks passed on
 the QuickBooks paths. The integration coordinator runs the complete repository suite.
+
+
+## Zero-cash credit application
+
+A `Payment` with `TotalAmt: 0` can allocate one positive `Line.Amount` to exactly one
+`Invoice` and one `CreditMemo` in `Line.LinkedTxn`. Both documents must belong to the same
+customer and have enough remaining balance. The allocation reduces both balances and leaves
+cash-basis income unchanged; a separate cash payment recognizes its paid share. Deleting the
+allocation restores balances. This is a bounded subset of [Payment linked transactions](https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/Payment):
+mixed cash/credit on one Payment, refunds, and cash-basis balance sheets are not implemented. Cash-basis BalanceSheet requests return a validation error rather than an accrual result labelled as cash.

@@ -41,6 +41,7 @@ class StripeProvider(Provider):
         self.action("complete_3ds")(complete_3ds)
         self.action("complete_checkout")(complete_checkout)
         self.action("advance_time")(advance_time)
+        self.action("activate_connected_account")(activate_connected_account)
 
     def seed(self, ctx: ProviderContext) -> None:
         seed(StripeAPI(ctx, seed=True))
@@ -202,6 +203,21 @@ async def advance_time(ctx: ProviderContext, payload: Record) -> Record:
             payout["status"] = "paid"
             await api.emit("payout.paid", payout)
     return {"now": ctx.clock.timestamp(), "invoices_created": renewed}
+
+
+async def activate_connected_account(ctx: ProviderContext, payload: dict[str, Any]) -> dict[str, Any]:
+    """Simulate completion of onboarding for a test connected account."""
+    identifier = payload.get("account")
+    account = ctx.store.collection("accounts").get(identifier) if isinstance(identifier, str) else None
+    if not account or account.get("deleted"):
+        fail("No such account.", "account", code="resource_missing", status=404)
+    account.update(
+        charges_enabled=True,
+        payouts_enabled=True,
+        details_submitted=True,
+        capabilities={"transfers": "active"},
+    )
+    return {"id": account["id"], "capabilities": account["capabilities"]}
 
 
 PROVIDER = StripeProvider()

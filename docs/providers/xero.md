@@ -350,3 +350,17 @@ Wire references: [official Accounting OpenAPI](https://github.com/XeroAPI/Xero-O
 [bank transfers](https://developer.xero.com/documentation/api/accounting/banktransfers),
 [unit price rounding](https://developer.xero.com/documentation/guides/how-to-guides/rounding-in-xero),
 and [webhooks](https://developer.xero.com/documentation/guides/webhooks/overview).
+
+
+## Foreign-currency invoice subset
+
+Invoices support USD, CAD and GBP. CurrencyRate is the invoice-currency amount per USD, so
+home amounts divide by the rate; omitted rates use fixed fictional values USD 1, CAD 1.25,
+GBP 0.8. Invoice totals and payment `Amount` remain in invoice currency. Ledger and financial
+report postings use decimal rounding in USD. Payments require a USD account and the invoice rate;
+multiple partial payments allocate cumulative rounding to keep settlement balanced. `BankAmount`,
+rate changes at payment, FX gains/losses, cross-currency credit allocation, foreign bank accounts,
+and foreign credit notes are not supported. The rates are synthetic and no external rate source
+is contacted. See Xero's [invoice](https://developer.xero.com/documentation/api/accounting/invoices),
+[payment](https://developer.xero.com/documentation/api/accounting/payments), and
+[exchange-rate calculation](https://central.xero.com/0/article/Reconcile-foreign-currency-transactions) guidance.

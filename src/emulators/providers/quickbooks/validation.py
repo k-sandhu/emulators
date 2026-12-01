@@ -326,6 +326,62 @@ def validate_business(ctx: ProviderContext, entity: str, record: dict[str, Any])
             fail(ctx, 400, "Required param missing", f"{field}.{ref_field} is required.", "2020")
     total = money(record.get("TotalAmt"))
     lines = record.get("Line") or []
+    credit_links = [
+        link for line in lines for link in line.get("LinkedTxn") or [] if link.get("TxnType") == "CreditMemo"
+    ]
+    if entity == "Payment" and credit_links:
+        links = lines[0].get("LinkedTxn") or [] if len(lines) == 1 else []
+        if (
+            total != 0
+            or len(links) != 2
+            or {link.get("TxnType") for link in links} != {"Invoice", "CreditMemo"}
+        ):
+            fail(
+                ctx,
+                400,
+                "Business Validation Error",
+                "Credit allocation requires one zero-cash payment line linking one invoice and one credit memo.",
+                "6000",
+            )
+        amount = money(lines[0].get("Amount"))
+        if amount <= 0:
+            fail(ctx, 400, "Business Validation Error", "Credit allocation must be positive.", "6000")
+        for link in links:
+            kind = link["TxnType"]
+            target = ctx.store.collection(kind).get(link.get("TxnId"))
+            if not target or target.get("_deleted") or target.get("_voided"):
+                not_found(ctx, kind)
+            if ref_value(target.get("CustomerRef")) != ref_value(record.get("CustomerRef")):
+                fail(
+                    ctx,
+                    400,
+                    "Business Validation Error",
+                    "Linked transaction belongs to another party.",
+                    "6000",
+                )
+            prior = 0.0
+            for existing in ctx.store.collection("Payment"):
+                if (
+                    existing.get("Id") != record.get("Id")
+                    or existing.get("_deleted")
+                    or existing.get("_voided")
+                ):
+                    continue
+                for line in existing.get("Line") or []:
+                    if any(
+                        x.get("TxnType") == kind and x.get("TxnId") == link.get("TxnId")
+                        for x in line.get("LinkedTxn") or []
+                    ):
+                        prior += money(line.get("Amount"))
+            if amount > money(target.get("Balance")) + prior + 0.005:
+                fail(
+                    ctx,
+                    400,
+                    "Business Validation Error",
+                    "Allocation exceeds the outstanding balance.",
+                    "6000",
+                )
+        return
     if total < 0 or sum(money(line.get("Amount")) for line in lines) > total + 0.005:
         fail(
             ctx, 400, "Business Validation Error", "Applied amounts cannot exceed the payment total.", "6000"

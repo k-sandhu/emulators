@@ -346,6 +346,17 @@ def refresh_computed(ctx: ProviderContext) -> None:
     for cm in _records(ctx, "CreditMemo"):
         if cm.get("_voided"):
             continue
+        applied = 0.0
+        for pay in _records(ctx, "Payment"):
+            if pay.get("_voided"):
+                continue
+            for line in pay.get("Line") or []:
+                if any(
+                    link.get("TxnType") == "CreditMemo" and str(link.get("TxnId")) == str(cm["Id"])
+                    for link in line.get("LinkedTxn") or []
+                ):
+                    applied += money(line.get("Amount"))
+        cm["Balance"] = money(max(money(cm.get("TotalAmt")) - applied, 0.0))
         cust = ref_value(cm.get("CustomerRef"))
         if cust:
             own[cust] = money(own.get(cust, 0.0) - money(cm.get("Balance", cm.get("TotalAmt"))))
