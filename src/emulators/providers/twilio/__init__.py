@@ -90,6 +90,9 @@ class TwilioProvider(Provider):
         from emulators.providers.twilio.seed import seed
 
         seed(ctx)
+        from emulators.providers.twilio.resources import seed as seed_resources
+
+        seed_resources(ctx)
 
     def build(self, app: FastAPI, ctx: ProviderContext) -> None:
         from emulators.providers.twilio import (
@@ -98,6 +101,7 @@ class TwilioProvider(Provider):
             lookup,
             messages,
             numbers,
+            resources,
             services,
             voice,
         )
@@ -109,6 +113,7 @@ class TwilioProvider(Provider):
         services.register(app, ctx)
         lookup.register(app, ctx)
         conversations.register(app, ctx)
+        resources.register(app, ctx)
         empty.register(app, ctx)
 
     def info(self, ctx: ProviderContext) -> dict[str, Any]:

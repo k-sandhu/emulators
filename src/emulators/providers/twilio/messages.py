@@ -893,7 +893,7 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
             "uri": f"/{API_VERSION}/Accounts/{account_sid}/Messages/{sid}/Feedback.json",
         }
         ctx.store.collection("feedback").put({"id": sid, **body})
-        return JSONResponse(body, status_code=201)
+        return JSONResponse(body, status_code=200)
 
     @app.get(base + "/{sid}/Media.json")
     async def list_media(request: Request, account_sid: str, sid: str) -> Any:

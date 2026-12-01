@@ -29,6 +29,9 @@ FULL_SCOPES = [
     "accounting.reports.read",
     "accounting.attachments",
     "files",
+    "payroll.employees",
+    "payroll.settings",
+    "payroll.timesheets",
 ]
 ID_FIELDS = {
     "Organisation": "OrganisationID",
@@ -220,7 +223,9 @@ def access(
         user = ctx.store.collection("_users").get(grant.user_id)
         if user is None or user["role"] == "READONLY":
             raise EmulatorError(403, problem(403, "You do not have permission to access this resource"))
-    if resource.startswith("Reports"):
+    if resource.startswith("payroll."):
+        scopes = {resource}
+    elif resource.startswith("Reports"):
         report_name = resource.split("/")[-1].lower()
         if report_name.startswith("aged"):
             report_name = "aged"

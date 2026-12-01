@@ -82,6 +82,9 @@ class NotionProvider(Provider):
         ctx.journal = NotionJournal()
         auth.build(app, ctx)
         directory.build(app, ctx)
+        from emulators.providers.notion import markdown
+
+        markdown.build(app, ctx)
         pages.build(app, ctx)
         blocks.build(app, ctx)
         databases.build(app, ctx)

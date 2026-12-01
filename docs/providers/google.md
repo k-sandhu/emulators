@@ -130,6 +130,13 @@ unless otherwise noted; deletes return an empty 204 except OAuth revocation.
 | POST | `/v1/documents` | Create a native Doc in My Drive |
 | GET | `/v1/documents/{id}` | Paragraph/text-run structure with UTF-16 indexes |
 | POST | `/v1/documents/{id}:batchUpdate` | Atomic `insertText` / `replaceAllText`; required revision guard |
+| GET | `/v4/spreadsheets/{id}` | Native spreadsheet metadata and single seeded sheet |
+| GET | `/v4/spreadsheets/{id}/values/{range}` | Read A1 cell ranges |
+| PUT | `/v4/spreadsheets/{id}/values/{range}` | Update values with RAW or USER_ENTERED input |
+| POST | `/v4/spreadsheets/{id}/values/{range}:append` | Append rows after the populated table |
+| GET/POST | `/v4/spreadsheets/{id}/values:batchGet`, `values:batchUpdate` | Read ranges or atomically update multiple ranges |
+| GET | `/v1/presentations/{id}` | Native presentation and slide text boxes |
+| POST | `/v1/presentations/{id}:batchUpdate` | Atomic create/delete slide or text box, insert text, replace text and revision guard |
 
 Directory users default to 100 results, maximum 500. Groups and group members use
 200. Drive files and changes default to 100, maximum 1000. Opaque file-list tokens
@@ -217,6 +224,12 @@ Google-only hub; cross-system regression coverage lives in
 `tests/e2e/test_cross_system.py`.
 
 ## Known gaps
+
+- Sheets exposes a single `Sheet1` tab and cell-address A1 ranges; formulas are stored as text,
+  without evaluation, and formatting, structural changes and open-ended ranges are not implemented.
+- Slides supports blank slides, text boxes, text insertion and replacement only. Layouts, styling, images,
+  target revision rebasing, and most request types are unsupported; exported PPTX retains text but may not
+  preserve slide layout or count.
 
 - OAuth omits implicit/device flows, real consent policy, app verification, service-account
   key registration and domain-wide delegation approval. Refresh grants have no expiry.

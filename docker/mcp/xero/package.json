@@ -1,0 +1,8 @@
+{
+  "version": "1.0.0",
+  "dependencies": {
+    "@xeroapi/xero-mcp-server": "0.0.17"
+  },
+  "name": "emulators-mcp-xero",
+  "private": true
+}

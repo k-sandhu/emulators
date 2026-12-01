@@ -372,7 +372,7 @@ def test_verify_resend_accepts_the_original_code(client: Client, emulators: Emul
 
 
 def test_recordings_through_the_call(client: Client) -> None:
-    recording = client.recordings.list(limit=1)[0]
+    recording = next(r for r in client.recordings.list() if r.call_sid)
     via_call = client.calls(recording.call_sid).recordings(recording.sid).fetch()
     assert via_call.sid == recording.sid and via_call.call_sid == recording.call_sid
     assert client.calls(recording.call_sid).recordings(recording.sid).delete() is True

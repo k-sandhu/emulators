@@ -12,13 +12,14 @@ single vendor account.
 | Email & calendar | Outlook (Graph), Gmail, Google Calendar | mailboxes with folders/labels, MIME, attachments, send, delta/history; calendars with recurrence, free/busy |
 | Meetings (audio/video) | Microsoft Teams, Zoom, Google Meet, Webex | online meetings, participants, cloud recordings (valid MP4/M4A), transcripts (WebVTT), attendance, webhooks |
 | Knowledge & work tracking | Notion, Confluence, Jira | page trees, databases, blocks, CQL/JQL, space permissions and page restrictions |
-| Project tracking & structured data | Asana, Trello, Airtable | projects and tasks, boards and cards, relational tables and records, memberships and permissions |
+| Project tracking & structured data | Asana, Trello, Airtable, Linear | projects and tasks, boards and cards, relational tables and records, GraphQL issue tracking |
+| Customer support | Zendesk Support | tickets, comments, users, organizations, and incremental exports |
 | Messaging | Slack, Teams chat, Twilio (SMS/MMS, Verify, Lookup), WhatsApp Cloud API, Messenger | channels/threads/DMs, inbound simulation, delivery status callbacks, 24-hour windows, opt-outs, signed webhooks |
 | Payments | Stripe | customers, payment methods, PaymentIntents state machine with test cards, subscriptions, invoices, refunds, disputes, events + signed webhooks, test clocks |
 | CRM | Salesforce, HubSpot | SOQL/SOSL, composite, Bulk 2.0, describe, role-hierarchy sharing; HubSpot CRM v3 objects, associations, search, pipelines |
 | Accounting | QuickBooks Online, Xero | chart of accounts, customers/jobs, invoices, payments, bills, reports that tie out, CDC, webhooks |
 
-Nineteen emulators, all seeded from **one shared synthetic organisation** — *Halcyon Advisory Group*, a
+Twenty-one emulators, all seeded from **one shared synthetic organisation** — *Halcyon Advisory Group*, a
 45-person accounting and advisory firm with 24 clients — so the same person, client, document
 and meeting line up across every system. All data is fictional (`*.example` emails, fictional
 phone ranges).
@@ -53,6 +54,17 @@ or with Docker:
 ```bash
 docker compose up -d --build      # vendor hostnames as network aliases, see docs/howto/docker-compose.md
 ```
+
+To load and advertise only selected services, with gateway ports only:
+
+```bash
+uv run python scripts/gen_compose.py --providers stripe,slack --output .emulators/selected-compose.yml
+docker compose -f .emulators/selected-compose.yml up -d --build
+```
+
+Use `--publish none` for container-network access without host ports, or `--http-only` to skip TLS.
+Optional [official MCP packages](docs/providers/mcp.md) are pinned and run unchanged in separate
+containers; hosted-only MCP contracts are explicitly marked pending.
 
 ### From Python tests — keep the real URLs
 
@@ -103,6 +115,11 @@ def test_stripe(emulator_intercept):
 
 ## The synthetic world
 
+Optional independently installed industry example packs can replace the default world;
+see [data plugins](docs/data-plugins.md) for installation, selection, and limitations.
+The [company fixture catalog](docs/company-fixtures.md) includes ten profiles across eight
+industries, from 50 to 480 active staff.
+
 ```bash
 uv run emulators world            # summary + vendor ids (tenant, realm, account sids…)
 uv run emulators world people     # 133 people: employees (org chart), client and vendor contacts
@@ -118,8 +135,9 @@ date; pin it with `EMULATORS_ANCHOR=2026-10-16` for byte-stable fixtures.
 
 * [Architecture](docs/architecture.md) · [Use from Python tests](docs/howto/python-tests.md) ·
   [Docker with real hostnames](docs/howto/docker-compose.md)
+* [Stack Lab](https://k-sandhu.github.io/emulators/) · [Industry reference architectures](docs/howto/reference-architectures.md)
 * Provider references: [docs/providers/](docs/providers/README.md) — hosts, auth, endpoints, seeded
-  data, webhooks, actions and known gaps for each of the 19 emulators.
+  data, webhooks, actions and known gaps for each of the 21 emulators.
 * [Webhooks, simulations, faults and time](docs/howto/webhooks-faults-time.md)
 * Decisions: [0001 hostname routing](docs/decisions/0001-hostname-routing.md) ·
   [0002 shared synthetic world](docs/decisions/0002-shared-synthetic-world.md)

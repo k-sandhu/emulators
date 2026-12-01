@@ -10,7 +10,14 @@ from fastapi import FastAPI, Request
 from fastapi.responses import Response
 
 from emulators.core.provider import ProviderContext
-from emulators.providers.google import docs_api, drive_changes, drive_resources, drive_upload
+from emulators.providers.google import (
+    docs_api,
+    drive_changes,
+    drive_resources,
+    drive_upload,
+    sheets_api,
+    slides_api,
+)
 from emulators.providers.google.common import google_error, json_object, person_ref
 from emulators.providers.google.drive_access import (
     EXPORTS,
@@ -358,3 +365,5 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
     drive_changes.register(app, ctx)
     drive_upload.register(app, ctx)
     docs_api.register(app, ctx)
+    sheets_api.register(app, ctx)
+    slides_api.register(app, ctx)
