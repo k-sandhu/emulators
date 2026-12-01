@@ -415,6 +415,10 @@ async def test_all_write_routes_reject_non_json_and_oversized_payloads(client: h
                 auth=httpx.BasicAuth("notion-client", "notion-secret") if "/oauth/" in route else None,
                 content=raw,
             )
+            # Queries have an optional body; the official MCP server omits it.
+            if not raw and route.endswith("/query"):
+                assert response.status_code == 200, response.text
+                continue
             assert response.status_code == 400, (route, response.text[:150])
             assert response.json()["object"] == "error"
 

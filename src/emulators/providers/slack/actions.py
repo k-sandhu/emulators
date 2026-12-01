@@ -129,13 +129,14 @@ async def configure_events(ctx: ProviderContext, payload: dict[str, Any]) -> dic
     """
     config = access.app_config(ctx)
     url = payload.get("request_url")
-    if not url:
+    socket_mode = payload.get("mode") == "socket"
+    if not url and not socket_mode:
         raise _fail(400, "invalid_arguments", detail="request_url is required")
     secret = payload.get("signing_secret") or config["signing_secret"]
     token = payload.get("verification_token") or config["verification_token"]
     subscriptions = list(payload.get("events") or DEFAULT_EVENTS)
     verified = False
-    if not payload.get("skip_verification"):
+    if not socket_mode and not payload.get("skip_verification"):
         challenge = "ch-" + ctx.ids.base62(32)
         ok, reason = await events.verify_request_url(ctx, url, secret, token, challenge)
         if not ok:
@@ -147,6 +148,7 @@ async def configure_events(ctx: ProviderContext, payload: dict[str, Any]) -> dic
         verification_token=token,
         events=subscriptions,
         verified=verified,
+        mode="socket" if socket_mode else "http",
     )
     return {
         "ok": True,

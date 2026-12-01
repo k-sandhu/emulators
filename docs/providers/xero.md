@@ -1,13 +1,18 @@
 # Xero
 
-Xero Accounting API 2.0 with OAuth 2.0 identity, organisation connections, accounting
-transactions, accrual reports, and signed webhooks. No real Xero account is needed.
+The optional local MCP container runs Xero's `@xeroapi/xero-mcp-server@0.0.17`
+unchanged (51 captured tools, reported server version `1.0.0`). It obtains synthetic
+Custom Connection credentials from the emulator. See [MCP setup and known gaps](mcp.md).
+
+Xero Accounting API 2.0 and the Payroll NZ 2.0 routes used by the pinned MCP server,
+with OAuth 2.0 identity, organisation connections, accounting transactions, accrual
+reports, and signed webhooks. No real Xero account is needed.
 
 ## Hosts and routing
 
 | Host | Purpose |
 | --- | --- |
-| `api.xero.com` | Connections and `/api.xro/2.0/` accounting routes |
+| `api.xero.com` | Connections, `/api.xro/2.0/` accounting, `/payroll.xro/2.0/` Payroll NZ |
 | `login.xero.com` | `/identity/connect/authorize` |
 | `identity.xero.com` | Tokens, revocation, discovery, and JWKS |
 | `go.xero.com` | Host used to construct online invoice links |
@@ -283,15 +288,58 @@ configuration, tokens, mutations, rate counters, and event sequence state.
 Actions: `configure_webhook` and `mint_token`. The latter is also used by the
 standard `/_emulator/tokens` route.
 
+## Payroll NZ and tracking operations for MCP
+
+The pinned server uses **Payroll NZ 2.0**, with lower-camel-case JSON fields and
+`xero-tenant-id`, even though the fictional organisation uses the shared world
+addresses. These are local integration fixtures, not calculated payroll.
+
+Paths below are relative to `/payroll.xro/2.0`:
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| GET | `/Employees` | Tenant-scoped employees; `page` and `pageSize` with pagination metadata |
+| GET | `/Employees/{id}/Leave`, `/LeaveTypes`, `/LeaveBalances`, `/LeavePeriods` | Employee leave records, assigned types, balances, and periods; period date filtering |
+| GET | `/LeaveTypes`, `/PayRunCalendars`, `/EarningsRates` | Payroll settings needed to construct valid timesheets |
+| GET, POST | `/Timesheets` | List/filter by employee, or create a draft with validated employee, calendar, dates, and lines |
+| GET, DELETE | `/Timesheets/{id}` | Retrieve or delete a draft (`204`) |
+| POST | `/Timesheets/{id}/Lines` | Add a validated draft line and recompute total hours |
+| PUT | `/Timesheets/{id}/Lines/{line_id}` | Replace a draft line and recompute total hours |
+| POST | `/Timesheets/{id}/Approve`, `/RevertToDraft` | Enforce approval/reversion transitions; approved sheets reject line edits and deletion |
+
+Scopes are `payroll.employees`, `payroll.settings`, and `payroll.timesheets`;
+the corresponding `.read` scope permits reads only. Existing connection, tenant,
+expiry, and role checks also apply. The main tenant contains all 45 active world
+employees, annual leave types/balances, a weekly calendar, an ordinary earnings rate,
+and one draft timesheet. Stable IDs derive from world IDs; the second tenant has
+no payroll records. Retrieve settings or the seeded timesheet to obtain valid IDs.
+
+Accounting also implements
+`POST /api.xro/2.0/TrackingCategories/{id}/Options/{option_id}` for option renaming
+and status changes, with validation before mutation.
+
+The end-to-end workflow creates and edits a timesheet, approves it, reverts it,
+deletes it, and verifies persistence through independent API reads. Boundary tests
+cover tenant isolation, scopes, pagination, invalid dates/units, duplicate periods,
+atomic failures, and state transitions. Wire shapes follow the `payrollNZApi` and
+models shipped in the pinned MCP package's locked `xero-node` dependency; see
+[Xero Payroll NZ timesheets](https://developer.xero.com/documentation/api/payrollnz/timesheets).
+
 ## Known gaps
 
 - JSON only; XML request/response serialization is not implemented.
 - Transaction posting is USD only. Currency reference data includes CAD and GBP;
   currency conversion, realised gains, and multicurrency payments are not implemented.
 - Purchase orders, repeating invoices, prepayments/overpayments, batch payments,
-  expense claims, payroll, projects, budgets, and Files API are not implemented.
+  expense claims, projects, budgets, and Files API are not implemented. Payroll is
+  limited to the NZ employee/leave reads and timesheet lifecycle described above;
+  pay runs, salary/tax calculation, employee creation, and other regional APIs are absent.
 - TaxRates, Currencies, BrandingThemes, and Users are read-only. Tracking option
-  rename/archive/delete endpoints are not implemented. Inventory is untracked only.
+  rename and status changes are supported; a separate DELETE option endpoint is
+  not implemented. Inventory is untracked only.
+- The pinned MCP `list-items` handler passes `page` as the SDK's `unitdp` argument.
+  `page: 2` or `4` works, but does not paginate. This upstream defect is retained
+  and tested; see [MCP package limitations](mcp.md).
 - Invoice email records the action and sent flag; it does not send email. Online
   invoice links are constructed but a hosted public invoice UI is not implemented.
 - Attachments are implemented for invoices only. Deleted resource history is not a
@@ -328,9 +376,10 @@ uv run ruff check src/emulators/providers/xero tests/providers/xero tests/sdk/te
 uv run ruff format --check src/emulators/providers/xero tests/providers/xero tests/sdk/test_xero_http.py
 ```
 
-No Xero SDK is installed. The SDK-folder test follows Xero's documented HTTP
-sequence using unmodified httpx against real vendor hostnames through
-`emulator_intercept` and the live gateway. Provider tests cover world projection,
+The SDK-folder test follows Xero's documented HTTP sequence using unmodified httpx
+against real vendor hostnames through `emulator_intercept` and the live gateway.
+The separate `test_mcp.py` launches the official pinned Node MCP package, including
+its locked `xero-node` SDK, and exercises all 51 advertised tools. Provider tests cover world projection,
 permissions, tenants, queries, accounting invariants, settlement/reversal, files,
 OAuth/PKCE/rotation/revocation, quota/reset, and webhook signatures.
 Adversarial regression coverage additionally exercises malformed bodies, wrong nested

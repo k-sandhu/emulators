@@ -25,6 +25,7 @@ from emulators.providers.twilio.common import (
     parse_bool,
     require_auth,
     rfc2822,
+    route_path,
     valid_e164,
     valid_url,
 )
@@ -511,6 +512,11 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
             created=ctx.clock.now(),
         )
         _apply_number_params(record, params)
+        kind = dict(_TYPED_NUMBER_LISTS).get(
+            route_path(request.scope).rsplit("/", 1)[-1].removesuffix(".json")
+        )
+        if kind:
+            record["_type"] = kind
         ctx.store.collection("numbers").put(record)
         return JSONResponse(render_number(record), status_code=201)
 

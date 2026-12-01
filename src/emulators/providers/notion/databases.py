@@ -201,13 +201,14 @@ def build(app: FastAPI, ctx: ProviderContext) -> None:
         return serialize(request, ctx, record, grant)
 
     async def query_source(request: Request, source: dict[str, Any], grant: Grant) -> dict[str, Any]:
-        payload = await body(request)
+        payload = await body(request) if await request.body() else {}
         specs = source["properties"]
         expression = compile_filter(payload.get("filter"), specs)
         rows = []
         for record in ctx.store["pages"]:
             if (
                 record["parent"].get("data_source_id") != source["id"]
+                or record.get("_template", False)
                 or any(r.get("archived") for r in ancestors(ctx, record))
                 or not allowed(ctx, grant, record)
             ):
@@ -268,6 +269,27 @@ def build(app: FastAPI, ctx: ProviderContext) -> None:
         new_version(request)
         capability(grant, "read_content")
         return serialize(request, ctx, require(ctx, grant, "data_sources", data_source_id), grant)
+
+    @app.get("/v1/data_sources/{data_source_id}/templates")
+    async def templates(data_source_id: str, request: Request) -> dict[str, Any]:
+        grant = authenticate(request, ctx)
+        new_version(request)
+        capability(grant, "read_content")
+        source = require(ctx, grant, "data_sources", data_source_id)
+        records = [
+            t for t in source.get("_templates", []) if allowed(ctx, grant, ctx.store["pages"].get(t["id"]))
+        ]
+        cursor = request.query_params.get("start_cursor")
+        try:
+            size = int(request.query_params.get("page_size", "100"))
+            offset = [t["id"] for t in records].index(cursor) + 1 if cursor else 0
+            if not 1 <= size <= 100:
+                raise ValueError
+        except ValueError:
+            invalid("Invalid start_cursor or page_size.")
+        selected = records[offset : offset + size]
+        more = offset + size < len(records)
+        return {"templates": selected, "has_more": more, "next_cursor": selected[-1]["id"] if more else None}
 
     @app.post("/v1/data_sources/{data_source_id}/query")
     async def query_data_source(data_source_id: str, request: Request) -> dict[str, Any]:

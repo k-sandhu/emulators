@@ -195,9 +195,10 @@ def version(request: Request) -> str:
     value = request.headers.get("notion-version")
     if not value:
         fail(400, "missing_version", "Notion-Version header is required.")
-    if value not in (OLD, NEW):
-        invalid(f"Unsupported Notion-Version: {value}. Supported versions are {OLD} and {NEW}.")
-    return value
+    if value not in (OLD, NEW, "2026-03-11"):
+        invalid(f"Unsupported Notion-Version: {value}. Supported versions are {OLD}, {NEW}, and 2026-03-11.")
+    # The March release retains the data-source model introduced in September.
+    return OLD if value == OLD else NEW
 
 
 def authenticate(request: Request, ctx: ProviderContext) -> Grant:

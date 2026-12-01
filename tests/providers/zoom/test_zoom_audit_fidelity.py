@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 import pytest
 
-from tests.providers.zoom.conftest import API, HOST, V2, double_encode, token_for
+from tests.providers.zoom.conftest import API, HOST, STAFF, V2, double_encode, token_for
 from tests.providers.zoom.test_zoom_meetings import create
 from tests.providers.zoom.test_zoom_webhooks import SECRET, URL, Receiver, action
 
@@ -41,8 +41,10 @@ async def test_cursor_cannot_be_forged_or_survive_reset(zoom: httpx.AsyncClient,
 
 
 async def test_meeting_filters_follow_scheduled_times_and_exclude_instant_meetings(
-    zoom: httpx.AsyncClient, staff: dict[str, str]
+    zoom: httpx.AsyncClient, ctx: Any
 ) -> None:
+    ctx.clock.freeze(ctx.world.anchor)
+    staff = await token_for(zoom, STAFF)
     past = await create(zoom, staff, start_time="2026-10-15T10:00:00Z", duration=30)
     future = await create(zoom, staff, start_time="2026-11-15T10:00:00Z")
     instant = await create(zoom, staff, type=1)

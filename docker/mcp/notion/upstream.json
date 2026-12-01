@@ -1,0 +1,22 @@
+{
+  "verified_on": "2026-10-22",
+  "source": "https://github.com/makenotion/notion-mcp-server",
+  "package": "@notionhq/notion-mcp-server",
+  "package_version": "2.5.2",
+  "tarball": "https://registry.npmjs.org/@notionhq/notion-mcp-server/-/notion-mcp-server-2.5.2.tgz",
+  "integrity": "sha512-5nPSwHMnugSGAhSJS5vVIlMao+iTJO9HoWGpCnT8lJNrPy3rZMqs1V/CPiN4MuxF+5EBgRE/f/Tirl6Wfi75Mg==",
+  "hash_format": "SHA-256 of UTF-8 JSON, sorted keys, compact separators, ensure_ascii=false",
+  "package_lock_sha256": "2301db0f7a0944c9e731a276911a05992b56373009e1d32b4b7f064fed89c3b8",
+  "contract_sha256": "7d0d9df5cc92e2aa350b7b56978a014b7eec1578b0dfc0b7e7f040e94f49f7a9",
+  "protocol_version_requested": "2025-03-26",
+  "server_info": {
+    "name": "Notion API",
+    "version": "1.0.0"
+  },
+  "tool_count": 24,
+  "launch_arguments": [],
+  "seed": "emulators",
+  "anchor": "2026-10-16",
+  "transport": "stdio",
+  "node_version_tested": "v22.17.0"
+}

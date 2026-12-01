@@ -1,0 +1,26 @@
+{
+  "notion": {
+    "package": "@notionhq/notion-mcp-server",
+    "version": "2.5.2",
+    "entrypoint": "node_modules/@notionhq/notion-mcp-server/bin/cli.mjs",
+    "arguments": [],
+    "source": "https://github.com/makenotion/notion-mcp-server",
+    "status": "official-local-package; distinct from hosted Notion MCP"
+  },
+  "xero": {
+    "package": "@xeroapi/xero-mcp-server",
+    "version": "0.0.17",
+    "entrypoint": "node_modules/@xeroapi/xero-mcp-server/dist/index.js",
+    "arguments": [],
+    "source": "https://github.com/XeroAPI/xero-mcp-server",
+    "status": "vendor-published-local-package"
+  },
+  "twilio": {
+    "package": "@twilio-alpha/mcp",
+    "version": "0.7.0",
+    "entrypoint": "node_modules/@twilio-alpha/mcp/build/index.js",
+    "arguments": ["--services", "twilio_api_v2010"],
+    "source": "https://github.com/twilio-labs/mcp",
+    "status": "vendor-labs-alpha; not supported by Twilio Support"
+  }
+}
