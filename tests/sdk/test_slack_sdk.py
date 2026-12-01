@@ -482,3 +482,10 @@ def test_unicode_upload_and_download(bot: WebClient) -> None:
     )
     assert response.status_code == 200 and response.text == "SDK unicode content"
     assert "filename*=UTF-8''" in response.headers["content-disposition"]
+
+
+def test_socket_mode_connection_url_sdk(emulator_intercept: EmulatorServer) -> None:
+    token = requests.post("https://slack.com/_emulator/tokens", json={"type": "app"}, timeout=20).json()
+    result = WebClient().apps_connections_open(app_token=token["access_token"])
+    assert result["ok"] is True
+    assert result["url"].startswith("wss://slack.com/socket-mode?ticket=")

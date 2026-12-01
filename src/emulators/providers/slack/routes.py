@@ -20,6 +20,7 @@ from emulators.providers.slack import (  # noqa: F401  (imported for @api regist
     m_reminders,
     m_search,
     m_users,
+    socket_mode,
 )
 from emulators.providers.slack.incoming import handle_incoming
 from emulators.providers.slack.runtime import dispatch
@@ -52,6 +53,8 @@ def _signin_page(note: str = "") -> HTMLResponse:
 
 
 def register(app: FastAPI, ctx: ProviderContext) -> None:
+    socket_mode.register(app, ctx)
+
     @app.api_route("/api/{method}", methods=["GET", "POST"])
     async def web_api(method: str, request: Request) -> Response:
         return await dispatch(ctx, request, method)

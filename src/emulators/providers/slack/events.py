@@ -137,13 +137,17 @@ async def emit(
 ) -> dict[str, Any] | None:
     """Deliver ``event`` if the app subscribed to it. Returns the delivery record (or ``None``)."""
     config = access.app_config(ctx)
-    if not config.get("request_url"):
+    if not config.get("request_url") and config.get("mode") != "socket":
         return None
     if (subscription or event["type"]) not in subscribed(config):
         return None
     if channel is not None and needs_membership and not access.is_member(channel, config["bot_user_id"]):
         return None
     payload = envelope(ctx, config, event, channel=channel)
+    if config.get("mode") == "socket":
+        from emulators.providers.slack.socket_mode import enqueue
+
+        return enqueue(ctx, payload)
     return await deliver_payload(ctx, config, payload, event_type=event["type"])
 
 
