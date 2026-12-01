@@ -116,6 +116,8 @@ def test_stripe(emulator_intercept):
 
 Optional independently installed industry example packs can replace the default world;
 see [data plugins](docs/data-plugins.md) for installation, selection, and limitations.
+The [company fixture catalog](docs/company-fixtures.md) includes ten profiles across eight
+industries, from 50 to 480 active staff.
 
 ```bash
 uv run emulators world            # summary + vendor ids (tenant, realm, account sids…)
