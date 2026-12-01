@@ -11,8 +11,7 @@ from typing import Any
 
 import pytest
 
-from tests.test_mcp_packages import PINS, ROOT, StdioClient
-from tests.test_mcp_packages import mcp_gateway as mcp_gateway
+from tests.test_mcp_packages import PINS, ROOT, StdioClient, mcp_gateway
 
 
 class MCP:
@@ -59,18 +58,16 @@ class MCP:
 
 
 @pytest.fixture
-def official_mcp(
-    request: pytest.FixtureRequest, mcp_gateway: dict[str, str], tmp_path: Path
-) -> Iterator[MCP]:
+def official_mcp(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[MCP]:
     provider = request.param
     node = shutil.which("node")
     root = ROOT / "docker/mcp" / provider
     if not node or not (root / PINS[provider]["entrypoint"]).exists():
         pytest.skip(f"Run npm ci --ignore-scripts in docker/mcp/{provider}")
-    with (tmp_path / "mcp.log").open("w", encoding="utf8") as log:
+    with mcp_gateway(provider, tmp_path) as gateway, (tmp_path / "mcp.log").open("w", encoding="utf8") as log:
         client = StdioClient(
             [node, str(ROOT / "docker/mcp/launch.mjs")],
-            {**mcp_gateway, "MCP_PROVIDER": provider, "MCP_PACKAGE_ROOT": str(root)},
+            {**gateway, "MCP_PROVIDER": provider, "MCP_PACKAGE_ROOT": str(root)},
             log,
         )
         try:
@@ -83,6 +80,6 @@ def official_mcp(
                 },
             )
             client.send({"method": "notifications/initialized"})
-            yield MCP(provider, client, mcp_gateway)
+            yield MCP(provider, client, gateway)
         finally:
             client.close()

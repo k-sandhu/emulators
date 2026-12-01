@@ -8,7 +8,6 @@ import pytest
 
 from emulators.providers.twilio.resources import OPERATIONS
 from tests.mcp_tools import MCP
-from tests.mcp_tools import mcp_gateway as mcp_gateway
 from tests.mcp_tools import official_mcp as official_mcp
 
 

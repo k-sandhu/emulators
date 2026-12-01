@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -140,11 +141,8 @@ class StdioClient:
             self.process.stdout.close()
 
 
-@pytest.fixture
+@contextmanager
 def mcp_gateway(provider: str, tmp_path: Path) -> Iterator[dict[str, str]]:
-    entrypoint = ROOT / "docker/mcp" / provider / PINS[provider]["entrypoint"]
-    if not shutil.which("node") or not entrypoint.is_file():
-        pytest.skip(f"Run npm ci --ignore-scripts in docker/mcp/{provider} for official MCP contracts")
     http_port, tls_port = free_port(), free_port()
     certs = tmp_path / "certs"
     env = {
@@ -161,7 +159,7 @@ def mcp_gateway(provider: str, tmp_path: Path) -> Iterator[dict[str, str]]:
                 "emulators.cli",
                 "serve",
                 "--providers",
-                ",".join(PINS),
+                provider,
                 "--host",
                 "127.0.0.1",
                 "--port",
@@ -188,7 +186,7 @@ def mcp_gateway(provider: str, tmp_path: Path) -> Iterator[dict[str, str]]:
                 if gateway.poll() is not None or time.monotonic() > deadline:
                     pytest.fail("Local MCP gateway failed to start")
                 time.sleep(0.05)
-            hosts = concrete_hosts([h for p in discover_providers(list(PINS)).values() for h in p.hosts])
+            hosts = concrete_hosts(discover_providers([provider])[provider].hosts)
             yield {
                 **env,
                 "EMULATORS_URL": f"http://127.0.0.1:{http_port}",
@@ -209,12 +207,13 @@ def mcp_gateway(provider: str, tmp_path: Path) -> Iterator[dict[str, str]]:
 
 @pytest.mark.sdk
 @pytest.mark.parametrize("provider", list(PINS))
-def test_official_mcp_package(provider: str, mcp_gateway: dict[str, str], tmp_path: Path) -> None:
+def test_official_mcp_package(provider: str, tmp_path: Path) -> None:
     node = shutil.which("node")
-    assert node
     package_root = ROOT / "docker/mcp" / provider
-    env = {**mcp_gateway, "MCP_PROVIDER": provider, "MCP_PACKAGE_ROOT": str(package_root)}
-    with (tmp_path / "mcp.log").open("w") as log:
+    if not node or not (package_root / PINS[provider]["entrypoint"]).is_file():
+        pytest.skip(f"Run npm ci --ignore-scripts in docker/mcp/{provider} for official MCP contracts")
+    with mcp_gateway(provider, tmp_path) as gateway, (tmp_path / "mcp.log").open("w") as log:
+        env = {**gateway, "MCP_PROVIDER": provider, "MCP_PACKAGE_ROOT": str(package_root)}
         client = StdioClient([node, str(ROOT / "docker/mcp/launch.mjs")], env, log)
         try:
             initialized = client.call(
