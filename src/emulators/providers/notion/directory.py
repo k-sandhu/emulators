@@ -79,6 +79,7 @@ def build(app: FastAPI, ctx: ProviderContext) -> None:
             record
             for record in [*ctx.store["pages"], *ctx.store[collection]]
             if (not target or target["value"] == record["object"])
+            and not record.get("_template", False)
             and query.casefold() in title_of(record).casefold()
             and not any(r.get("archived") for r in ancestors(ctx, record))
             and allowed(ctx, grant, record)

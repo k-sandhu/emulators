@@ -327,6 +327,6 @@ async def test_feedback(twilio: httpx.AsyncClient) -> None:
     sid = (await send(twilio)).json()["sid"]
     url = messages_url(twilio).replace(".json", f"/{sid}/Feedback.json")
     r = await twilio.post(url, data={"Outcome": "confirmed"})
-    assert r.status_code == 201, r.text
+    assert r.status_code == 200, r.text
     assert r.json()["outcome"] == "confirmed"
     assert r.json()["message_sid"] == sid

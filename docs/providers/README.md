@@ -1,5 +1,8 @@
 # Provider reference
 
+See the [official MCP inventory](mcp.md) for pinned local MCP packages, exact captured tool
+contracts, and hosted servers whose emulation remains pending.
+
 One page per emulator: hostnames, auth flows and test credentials, endpoint tables, seeded data
 with concrete ids, webhooks and their signature scheme, `/_emulator/actions/*` simulations, and
 known gaps. Live credentials and seeded ids for the current seed are always available at
@@ -26,6 +29,8 @@ known gaps. Live credentials and seeded ids for the current seed are always avai
 | Work tracking | Asana (`asana`, 44117) | [asana.md](asana.md) |
 | Work tracking | Trello (`trello`, 44118) | [trello.md](trello.md) |
 | Structured data | Airtable (`airtable`, 44119) | [airtable.md](airtable.md) |
+| Customer support | Zendesk Support (`zendesk`, 44120) | [zendesk.md](zendesk.md) |
+| Work tracking | Linear (`linear`, 44121) | [linear.md](linear.md) |
 
 All providers are seeded from the same synthetic organisation (see
 [architecture](../architecture.md#the-world-srcemulatorsworld)), share one clock, and expose the

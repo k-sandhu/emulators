@@ -64,6 +64,14 @@ def principal(request: Request, ctx: ProviderContext, *, legacy: bool = True) ->
         allowed.add("documents")
         if not write:
             allowed.add("documents.readonly")
+    if request.url.path.startswith("/v4/spreadsheets"):
+        allowed.add("spreadsheets")
+        if not write:
+            allowed.add("spreadsheets.readonly")
+    if request.url.path.startswith("/v1/presentations"):
+        allowed.add("presentations")
+        if not write:
+            allowed.add("presentations.readonly")
     if actor.scopes and not any(
         "https://www.googleapis.com/auth/" + scope in actor.scopes for scope in allowed
     ):

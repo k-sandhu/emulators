@@ -1,0 +1,16 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "emulators-data-b2b-saas"
+version = "0.1.0"
+description = "Fictional B2B SaaS data pack for emulators"
+requires-python = ">=3.12"
+dependencies = ["emulators>=0.1.0"]
+
+[project.entry-points."emulators.data_plugins"]
+b2b-saas = "emulators_data_b2b_saas:build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/emulators_data_b2b_saas"]
