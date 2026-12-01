@@ -12,8 +12,9 @@ HOST = "https://sandbox-quickbooks.api.intuit.com"
 
 @pytest.fixture
 async def qb(make_client):
-    """Yield (client, headers) with an app-only token."""
+    """Yield an app-only client with a clock tied to the seeded accounting dates."""
     async with make_client("quickbooks") as client:
+        client.hub.clock.freeze(client.hub.world.anchor)
         r = await client.post(f"{HOST}/_emulator/tokens", json={"app_only": True})
         assert r.status_code == 200, r.text
         token = r.json()["access_token"]
