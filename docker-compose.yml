@@ -41,6 +41,8 @@ services:
       - "44117:44117"
       - "44118:44118"
       - "44119:44119"
+      - "44120:44120"
+      - "44121:44121"
     volumes:
       - certs:/certs
     healthcheck:
@@ -66,6 +68,7 @@ services:
           - api.dropboxapi.com
           - api.hubapi.com
           - api.hubspot.com
+          - api.linear.app
           - api.notion.com
           - api.slack.com
           - api.stripe.com
@@ -105,6 +108,7 @@ services:
           - graph.instagram.com
           - graph.microsoft.com
           - graph.windows.net
+          - halcyon.zendesk.com
           - halcyonadvisory-my.sharepoint.com
           - halcyonadvisory.atlassian.net
           - halcyonadvisory.lightning.force.com
@@ -115,6 +119,7 @@ services:
           - hooks.slack.com
           - identity.xero.com
           - invoice.stripe.com
+          - linear.app
           - login.microsoftonline.com
           - login.salesforce.com
           - login.windows.net
@@ -155,6 +160,7 @@ services:
           - www.googleapis.com
           - www.notion.so
           - www.trello.com
+          - zendesk.com
           - zoom.us
 
 volumes:
