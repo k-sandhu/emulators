@@ -58,7 +58,7 @@ globalThis.EmulatorCatalog = [
   {
     "key": "google",
     "label": "Google Workspace",
-    "category": "Drive, Docs, Gmail, Calendar, and Meet",
+    "category": "Drive, Docs, Sheets, Slides, Gmail, Calendar, and Meet",
     "hosts": [
       "accounts.google.com",
       "admin.googleapis.com",
@@ -75,6 +75,7 @@ globalThis.EmulatorCatalog = [
       "openidconnect.googleapis.com",
       "pubsub.googleapis.com",
       "sheets.googleapis.com",
+      "slides.googleapis.com",
       "www.googleapis.com"
     ]
   },
@@ -86,6 +87,15 @@ globalThis.EmulatorCatalog = [
       "api.hubapi.com",
       "api.hubspot.com",
       "app.hubspot.com"
+    ]
+  },
+  {
+    "key": "linear",
+    "label": "Linear",
+    "category": "Issue tracking and projects",
+    "hosts": [
+      "api.linear.app",
+      "linear.app"
     ]
   },
   {
@@ -221,6 +231,15 @@ globalThis.EmulatorCatalog = [
       "go.xero.com",
       "identity.xero.com",
       "login.xero.com"
+    ]
+  },
+  {
+    "key": "zendesk",
+    "label": "Zendesk Support",
+    "category": "Support tickets and customer service",
+    "hosts": [
+      "halcyon.zendesk.com",
+      "zendesk.com"
     ]
   },
   {
