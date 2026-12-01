@@ -117,7 +117,7 @@ async def test_feedback_outcome_is_validated(twilio: httpx.AsyncClient) -> None:
     bad = await twilio.post(url, data={"Outcome": "maybe"})
     assert bad.status_code == 400
     ok = await twilio.post(url, data={"Outcome": "confirmed"})
-    assert ok.status_code == 201 and ok.json()["outcome"] == "confirmed"
+    assert ok.status_code == 200 and ok.json()["outcome"] == "confirmed"
 
 
 # -- scheduling -----------------------------------------------------------------------------------

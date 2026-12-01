@@ -54,6 +54,17 @@ or with Docker:
 docker compose up -d --build      # vendor hostnames as network aliases, see docs/howto/docker-compose.md
 ```
 
+To load and advertise only selected services, with gateway ports only:
+
+```bash
+uv run python scripts/gen_compose.py --providers stripe,slack --output .emulators/selected-compose.yml
+docker compose -f .emulators/selected-compose.yml up -d --build
+```
+
+Use `--publish none` for container-network access without host ports, or `--http-only` to skip TLS.
+Optional [official MCP packages](docs/providers/mcp.md) are pinned and run unchanged in separate
+containers; hosted-only MCP contracts are explicitly marked pending.
+
 ### From Python tests — keep the real URLs
 
 ```python
@@ -118,6 +129,7 @@ date; pin it with `EMULATORS_ANCHOR=2026-10-16` for byte-stable fixtures.
 
 * [Architecture](docs/architecture.md) · [Use from Python tests](docs/howto/python-tests.md) ·
   [Docker with real hostnames](docs/howto/docker-compose.md)
+* [Stack Lab](https://k-sandhu.github.io/emulators/) · [Industry reference architectures](docs/howto/reference-architectures.md)
 * Provider references: [docs/providers/](docs/providers/README.md) — hosts, auth, endpoints, seeded
   data, webhooks, actions and known gaps for each of the 19 emulators.
 * [Webhooks, simulations, faults and time](docs/howto/webhooks-faults-time.md)

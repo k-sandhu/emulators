@@ -140,8 +140,9 @@ async def test_seeded_calls_and_recording_download(twilio: httpx.AsyncClient) ->
     assert len(calls) == 3
     assert all(c["status"] == "completed" for c in calls)
     recordings = (await twilio.get(f"{account_base(twilio)}/Recordings.json")).json()["recordings"]
-    assert len(recordings) == 1
-    rec = recordings[0]
+    assert len(recordings) == 2
+    assert sum(r["source"] == "Conference" for r in recordings) == 1
+    rec = next(r for r in recordings if r["call_sid"])
     fetched = (await twilio.get(f"{account_base(twilio)}/Recordings/{rec['sid']}.json")).json()
     assert fetched["channels"] == 1
     assert int(fetched["duration"]) == 90

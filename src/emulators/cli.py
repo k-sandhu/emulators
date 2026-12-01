@@ -34,12 +34,35 @@ def _hub(args: argparse.Namespace) -> Any:
     from emulators.core.hub import EmulatorHub
 
     providers = [p.strip() for p in args.providers.split(",")] if getattr(args, "providers", None) else None
+    if getattr(args, "topology", None):
+        from emulators.topologies import load
+
+        providers = list(dict.fromkeys(binding.provider for binding in load(args.topology).providers))
     return EmulatorHub(
         providers=providers,
         seed=getattr(args, "seed", None),
         anchor=getattr(args, "anchor", None),
         webhook_mode=getattr(args, "webhook_mode", None),
     )
+
+
+def cmd_topologies(args: argparse.Namespace) -> int:
+    from emulators.topologies import installed, load
+
+    if args.id:
+        descriptor = asdict(load(args.id))
+        if args.json:
+            print(json.dumps(descriptor, indent=2, ensure_ascii=False))
+        else:
+            print(f"{descriptor['id']}: {descriptor['title']}")
+            for binding in descriptor["providers"]:
+                print(f"  {binding['role']}: {binding['provider']}")
+            for edge in descriptor["edges"]:
+                print(f"  {edge['source']} -> {edge['destination']}: {edge['trigger']} ({edge['contract']})")
+    else:
+        for name in installed():
+            print(name)
+    return 0
 
 
 def _all_hosts(hub: Any) -> list[str]:
@@ -225,11 +248,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     serve = sub.add_parser("serve", help="run the emulators")
-    serve.add_argument(
+    selection = serve.add_mutually_exclusive_group()
+    selection.add_argument(
         "--providers",
-        default=os.environ.get("EMULATORS_PROVIDERS"),
-        help="comma-separated provider names (default: all)",
+        default=None,
+        help="comma-separated provider names (default: EMULATORS_PROVIDERS or all)",
     )
+    selection.add_argument("--topology", default=None, help="installed topology id")
     serve.add_argument("--host", default=os.environ.get("EMULATORS_HOST", "127.0.0.1"))
     serve.add_argument("--port", type=int, default=_env_int("EMULATORS_PORT", DEFAULT_PORT))
     serve.add_argument(
@@ -255,6 +280,10 @@ def build_parser() -> argparse.ArgumentParser:
     serve.set_defaults(func=cmd_serve)
 
     sub.add_parser("list", help="list providers").set_defaults(func=cmd_list)
+    topologies = sub.add_parser("topologies", help="list or inspect installed topology descriptors")
+    topologies.add_argument("id", nargs="?")
+    topologies.add_argument("--json", action="store_true")
+    topologies.set_defaults(func=cmd_topologies)
 
     hosts = sub.add_parser("hosts", help="print hosts-file lines")
     hosts.add_argument("--ip", default="127.0.0.1")
@@ -279,7 +308,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    return int(args.func(args) or 0)
+    from emulators.topologies import TopologyError
+
+    try:
+        return int(args.func(args) or 0)
+    except TopologyError as exc:
+        print(f"emulators: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

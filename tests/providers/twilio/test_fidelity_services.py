@@ -348,7 +348,9 @@ async def test_call_validation_codes(twilio: httpx.AsyncClient) -> None:
 
 async def test_call_recording_by_call_and_real_mp3(twilio: httpx.AsyncClient) -> None:
     base = account_base(twilio)
-    (recording,) = (await twilio.get(f"{base}/Recordings.json")).json()["recordings"]
+    recording = next(
+        r for r in (await twilio.get(f"{base}/Recordings.json")).json()["recordings"] if r["call_sid"]
+    )
     sid, call_sid = recording["sid"], recording["call_sid"]
     one = await twilio.get(f"{base}/Calls/{call_sid}/Recordings/{sid}.json")
     assert one.status_code == 200 and one.json()["call_sid"] == call_sid
