@@ -39,6 +39,9 @@ restores the selected world's initial provider snapshots without reloading the p
 
 ## Example data and limits
 
+The [company fixture catalog](company-fixtures.md) includes five additional
+profiles across three industries and several sizes.
+
 `logistics` is Northstar Freight Network, with freight customers and delivery
 planning; `b2b-saas` is Orbit Workflow Cloud, with business software customers and
 adoption planning. Both adapt a private copy of the existing generated world: they
