@@ -51,6 +51,7 @@
             "api.dropboxapi.com",
             "api.hubapi.com",
             "api.hubspot.com",
+            "api.linear.app",
             "api.notion.com",
             "api.slack.com",
             "api.stripe.com",
@@ -90,6 +91,7 @@
             "graph.instagram.com",
             "graph.microsoft.com",
             "graph.windows.net",
+            "halcyon.zendesk.com",
             "halcyonadvisory-my.sharepoint.com",
             "halcyonadvisory.atlassian.net",
             "halcyonadvisory.lightning.force.com",
@@ -100,6 +102,7 @@
             "hooks.slack.com",
             "identity.xero.com",
             "invoice.stripe.com",
+            "linear.app",
             "login.microsoftonline.com",
             "login.salesforce.com",
             "login.windows.net",
@@ -141,6 +144,7 @@
             "www.googleapis.com",
             "www.notion.so",
             "www.trello.com",
+            "zendesk.com",
             "zoom.us"
           ]
         }
