@@ -92,7 +92,7 @@ uv run emulators serve --providers zoom,google,slack --no-provider-ports</code><
             <article class="architecture-card"><span class="card-icon" aria-hidden="true">▦</span><h3>Delivery and billing for freight brokers</h3><p>Use a delivery milestone to file proof of delivery, notify the recipient, and create an invoice.</p><p class="service-list">Airtable · Google · Twilio · QuickBooks</p><button class="text-button" type="button" data-open-preset="logistics">Use logistics stack</button></article>
             <article class="architecture-card"><span class="card-icon" aria-hidden="true">✳</span><h3>Billing operations for B2B SaaS</h3><p>Process billing events, update the customer record, reconcile the ledger, and flag exceptions.</p><p class="service-list">Stripe · HubSpot · Xero · Slack</p><button class="text-button" type="button" data-open-preset="saas">Use SaaS stack</button></article>
           </div>
-          <p class="section-link"><a href="https://github.com/k-sandhu/emulators/pull/8">Read the diagrams and failure scenarios on GitHub</a></p>
+          <p class="section-link"><a href="https://github.com/k-sandhu/emulators/blob/main/docs/howto/reference-architectures.md">Read the diagrams and failure scenarios on GitHub</a></p>
         </section>
         <section class="agent-section" id="agents" aria-labelledby="agent-title">
           <div class="shell section agent-content">
@@ -103,7 +103,7 @@ uv run emulators serve --providers zoom,google,slack --no-provider-ports</code><
               <article><span class="step-mark" aria-hidden="true">↺</span><div><h3>Inspect requests and reset test state</h3><p>Assert the API response and persisted state. Use <code>/_emulator/requests</code> to inspect calls and reset the selected provider before a replay.</p></div></article>
               <details class="mcp-setup">
                 <summary>Connect a stdio MCP client</summary>
-                <p>The optional MCP stack runs pinned Notion, Twilio, and Xero packages against the local APIs. On a checkout with the <a href="https://github.com/k-sandhu/emulators/pull/5">MCP changes</a>, run this example from the repository root.</p>
+                <p>The <a href="https://github.com/k-sandhu/emulators/blob/main/docs/providers/mcp.md">optional MCP stack</a> runs pinned Notion, Twilio, and Xero packages against the local APIs. Run this example from the repository root.</p>
                 <pre><code>uv run python scripts/gen_compose.py --mcp notion --publish none --output .emulators/mcp-compose.yml --mcp-client-config .emulators/mcp-client.json
 docker compose -f .emulators/mcp-compose.yml --profile mcp build
 docker compose -f .emulators/mcp-compose.yml up -d --wait emulators</code></pre>
@@ -114,7 +114,13 @@ docker compose -f .emulators/mcp-compose.yml up -d --wait emulators</code></pre>
         </section>
         <section class="section shell progress-section" aria-labelledby="progress-title">
           <h2 id="progress-title">Provider docs and source code.</h2>
-          <div class="progress-links"><a href="https://github.com/k-sandhu/emulators/tree/main/docs/providers"><strong>Provider reference</strong><span>Hosts, auth, endpoints, and known gaps</span></a><a href="https://github.com/k-sandhu/emulators/blob/main/docs/howto/python-tests.md"><strong>Python test guide</strong><span>In-process transport and SDK interception</span></a><a href="https://github.com/k-sandhu/emulators/pulls"><strong>Development and extensions</strong><span>Provider additions, industry fixtures, and topology plugins</span></a></div>
+          <div class="progress-links">
+            <a href="https://github.com/k-sandhu/emulators/tree/main/docs/providers"><strong>Provider reference</strong><span>Hosts, auth, endpoints, and known gaps</span></a>
+            <a href="https://github.com/k-sandhu/emulators/blob/main/docs/howto/python-tests.md"><strong>Python test guide</strong><span>In-process transport and SDK interception</span></a>
+            <a href="https://github.com/k-sandhu/emulators/blob/main/docs/howto/local-warehouse.md"><strong>Load and query data locally</strong><span>Capture Stripe and QuickBooks data in NDJSON and query it with SQLite</span></a>
+            <a href="https://github.com/k-sandhu/emulators/blob/main/docs/howto/legacy-exchange.md"><strong>Generate IBM i and EDI files</strong><span>Use fixed-width customer and invoice files or X12 shipment updates</span></a>
+            <a href="https://github.com/k-sandhu/emulators/pulls"><strong>Development and extensions</strong><span>Follow provider additions and open pull requests</span></a>
+          </div>
         </section>
       </div>
     </main>
