@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from emulators.core.clock import parse_instant
 from emulators.core.provider import ProviderContext, external_base, url_for_host
-from emulators.providers.microsoft import common, drive_permissions, drive_upload
+from emulators.providers.microsoft import common, drive_permissions, drive_upload, workbook
 from emulators.providers.microsoft import drive_model as dm
 from emulators.world import documents
 
@@ -295,6 +295,12 @@ async def dispatch(request: Request, ctx: ProviderContext, drive: dict[str, Any]
         if request.method != "GET":
             raise common.graph_error(405, "methodNotAllowed", "This resource is read only.")
         return dm.single(request, drive, "drive")
+    try:
+        workbook_item, workbook_operation = resolve_address(ctx, drive, tail, p)
+    except Exception:
+        workbook_item, workbook_operation = None, ""
+    if workbook_item is not None and workbook_operation.startswith("workbook/"):
+        return await workbook.handle(request, ctx, drive, workbook_item, workbook_operation, p)
     target = upload_address(ctx, drive, tail, p) if request.method in ("PUT", "POST") else None
     if target:
         parent, name = target

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import math
 import re
 from datetime import timedelta
@@ -159,7 +160,9 @@ def require_site(
     elif p.delegated and (not p.person_id or ctx.world.person(p.person_id).is_external):
         raise common.item_not_found()
     elif write and p.delegated:
-        raise common.access_denied()
+        person = ctx.world.person(p.person_id) if p.person_id else None
+        if not person or not person.is_admin:
+            raise common.access_denied()
     return site
 
 
@@ -234,9 +237,44 @@ async def list_dispatch(
     parts = tail.strip("/").split("/")
     listings = ctx.store[LISTS].where(_site=site["id"])
     if not tail:
-        if request.method != "GET":
-            raise common.graph_error(405, "methodNotAllowed", "Lists can only be enumerated here.")
-        return dm.collection(request, listings, context="Collection(list)")
+        if request.method == "GET":
+            return dm.collection(request, listings, context="Collection(list)")
+        if request.method == "POST":
+            if p.app_only:
+                raise common.graph_error(
+                    405, "methodNotAllowed", "The HTTP method is not allowed on this resource."
+                )
+            require_site(ctx, site["id"], p, write=True)
+            payload = await dm.json_body(request)
+            name = payload.get("displayName")
+            definition = payload.get("list")
+            if not isinstance(name, str) or not name.strip() or not isinstance(definition, dict):
+                raise common.graph_error(400, "invalidRequest", "displayName and list are required.")
+            template = definition.get("template", "genericList")
+            if template not in {"genericList", "documentLibrary"}:
+                raise common.graph_error(400, "invalidRequest", "The list template is not supported.")
+            if any(existing["name"].casefold() == name.casefold() for existing in listings):
+                raise common.graph_error(409, "nameAlreadyExists", "A list with this name already exists.")
+            timestamp = isoformat_z(ctx.clock.now())
+            lid = stable_guid(ctx.world.seed, "runtime-list", site["id"], name)
+            listing = {
+                "id": lid,
+                "name": name,
+                "displayName": name,
+                "description": payload.get("description", ""),
+                "webUrl": site["webUrl"] + "/Lists/" + name.replace(" ", "") + "/AllItems.aspx",
+                "createdDateTime": timestamp,
+                "lastModifiedDateTime": timestamp,
+                "list": {
+                    "contentTypesEnabled": bool(definition.get("contentTypesEnabled", False)),
+                    "hidden": bool(definition.get("hidden", False)),
+                    "template": template,
+                },
+                "_site": site["id"],
+            }
+            ctx.store[LISTS].put(listing)
+            return JSONResponse(dm.public(listing), status_code=201)
+        raise common.graph_error(405, "methodNotAllowed", "The HTTP method is not allowed on this resource.")
     listing = next((r for r in listings if r["id"] == parts[0] or r["name"] == parts[0]), None)
     if listing is None:
         raise common.item_not_found()
@@ -245,6 +283,48 @@ async def list_dispatch(
         if "columns" in request.query_params.get("$expand", ""):
             record["columns"] = [dm.public(c) for c in ctx.store[COLUMNS].where(_list=listing["id"])]
         return dm.single(request, record, "list")
+    if len(parts) == 1:
+        raise common.graph_error(405, "methodNotAllowed", "The HTTP method is not allowed on this resource.")
+    if len(parts) > 1 and parts[1] == "columns" and request.method == "POST" and len(parts) == 2:
+        require_site(ctx, site["id"], p, write=True)
+        payload = await dm.json_body(request)
+        name = payload.get("name") or payload.get("displayName")
+        facets = [
+            key
+            for key in (
+                "text",
+                "number",
+                "dateTime",
+                "choice",
+                "personOrGroup",
+                "boolean",
+                "currency",
+                "hyperlink",
+            )
+            if key in payload
+        ]
+        if not isinstance(name, str) or not name.strip() or len(facets) != 1:
+            raise common.graph_error(
+                400, "invalidRequest", "A column name and exactly one supported type are required."
+            )
+        columns = ctx.store[COLUMNS].where(_list=listing["id"])
+        if any(column["name"].casefold() == name.casefold() for column in columns):
+            raise common.graph_error(409, "nameAlreadyExists", "A column with this name already exists.")
+        record = {
+            "id": stable_guid(ctx.world.seed, "runtime-column", listing["id"], name),
+            "name": name,
+            "displayName": payload.get("displayName", name),
+            "columnGroup": payload.get("columnGroup", "Custom Columns"),
+            "description": payload.get("description", ""),
+            "hidden": bool(payload.get("hidden", False)),
+            "readOnly": False,
+            "required": bool(payload.get("required", False)),
+            "indexed": bool(payload.get("indexed", False)),
+            "_list": listing["id"],
+            facets[0]: copy.deepcopy(payload[facets[0]]),
+        }
+        ctx.store[COLUMNS].put(record)
+        return JSONResponse(dm.public(record), status_code=201)
     if len(parts) > 1 and parts[1] == "columns" and request.method == "GET":
         columns = ctx.store[COLUMNS].where(_list=listing["id"])
         if len(parts) == 2:

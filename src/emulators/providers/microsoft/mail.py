@@ -18,14 +18,19 @@ from emulators.providers.microsoft import directory_support as s
 from emulators.providers.microsoft import mail_helpers as h
 from emulators.providers.microsoft import outlook_attachments as attachments_api
 from emulators.providers.microsoft import outlook_payloads as payloads
+from emulators.providers.microsoft import outlook_upload
 from emulators.providers.microsoft.mail_seed import ensure_folder, ensure_mailbox, seed  # noqa: F401
 
 
 def register(app: FastAPI, ctx: ProviderContext) -> None:
+    outlook_upload.register(app, ctx)
     router = APIRouter()
 
+    async def upload_session(request: Request, identifier: str = "me", mid: str = "") -> Any:
+        return await outlook_upload.create_session(request, ctx, identifier, mid)
+
     async def folders(request: Request, identifier: str = "me", fid: str | None = None) -> Any:
-        owner = s.mailbox(request, ctx, identifier)
+        owner = s.mailbox(request, ctx, identifier, allow_shared=request.method == "GET")
         uid = owner["id"]
         if request.url.path.endswith("/delta"):
             rows = [
@@ -65,7 +70,7 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
         return s.collection(request, rows, "mailFolders", size=10)
 
     async def messages(request: Request, identifier: str = "me", fid: str | None = None) -> Any:
-        owner = s.mailbox(request, ctx, identifier)
+        owner = s.mailbox(request, ctx, identifier, allow_shared=request.method == "GET")
         rows = ctx.store["mail_messages"].where(_owner=owner["id"])
         if fid:
             parent = h.folder(ctx, owner["id"], fid)
@@ -89,7 +94,7 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
         )
 
     async def get_message(request: Request, mid: str, identifier: str = "me", fid: str | None = None) -> Any:
-        owner = s.mailbox(request, ctx, identifier)
+        owner = s.mailbox(request, ctx, identifier, allow_shared=request.method == "GET")
         record = h.message(ctx, owner["id"], mid)
         if fid and record["parentFolderId"] != h.folder(ctx, owner["id"], fid)["id"]:
             raise c.not_found(mid)
@@ -103,7 +108,7 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
     async def attachments(
         request: Request, mid: str, identifier: str = "me", aid: str | None = None, fid: str | None = None
     ) -> Any:
-        owner = s.mailbox(request, ctx, identifier)
+        owner = s.mailbox(request, ctx, identifier, allow_shared=request.method == "GET")
         record = h.message(ctx, owner["id"], mid)
         if fid and record["parentFolderId"] != h.folder(ctx, owner["id"], fid)["id"]:
             raise c.not_found(mid)
@@ -128,7 +133,7 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
         return s.collection(request, items, "attachments")
 
     async def create(request: Request, identifier: str = "me", fid: str | None = None) -> Any:
-        owner = s.mailbox(request, ctx, identifier)
+        owner = s.mailbox(request, ctx, identifier, allow_shared=request.method == "GET")
         parent_id = h.folder(ctx, owner["id"], fid)["id"] if fid else None
         record = h.draft(ctx, owner, await c.json_body(request))
         if parent_id:
@@ -137,7 +142,7 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
         return JSONResponse(s.single(request, record, "messages/$entity"), status_code=201)
 
     async def send_mail(request: Request, identifier: str = "me") -> Response:
-        owner = s.mailbox(request, ctx, identifier)
+        owner = s.mailbox(request, ctx, identifier, allow_shared=request.method == "GET")
         if "text/plain" in request.headers.get("content-type", ""):
             try:
                 parsed = BytesParser(policy=policy.default).parsebytes(
@@ -170,7 +175,7 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
         return Response(status_code=202)
 
     async def patch(request: Request, mid: str, identifier: str = "me", fid: str | None = None) -> Response:
-        owner = s.mailbox(request, ctx, identifier)
+        owner = s.mailbox(request, ctx, identifier, allow_shared=request.method == "GET")
         record = h.message(ctx, owner["id"], mid)
         if fid and record["parentFolderId"] != h.folder(ctx, owner["id"], fid)["id"]:
             raise c.not_found(mid)
@@ -186,7 +191,7 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
         return JSONResponse(s.single(request, h.shape(request, record), "messages/$entity"))
 
     async def delete(request: Request, mid: str, identifier: str = "me", fid: str | None = None) -> Response:
-        owner = s.mailbox(request, ctx, identifier)
+        owner = s.mailbox(request, ctx, identifier, allow_shared=request.method == "GET")
         record = h.message(ctx, owner["id"], mid)
         if fid and record["parentFolderId"] != h.folder(ctx, owner["id"], fid)["id"]:
             raise c.not_found(mid)
@@ -205,7 +210,7 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
         return Response(status_code=204)
 
     async def action(request: Request, mid: str, identifier: str = "me") -> Any:
-        owner = s.mailbox(request, ctx, identifier)
+        owner = s.mailbox(request, ctx, identifier, allow_shared=request.method == "GET")
         record = h.message(ctx, owner["id"], mid)
         operation = request.url.path.rsplit("/", 1)[-1]
         payload = await c.json_body(request, optional=True)
@@ -261,7 +266,7 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
         return Response(status_code=202)
 
     async def settings(request: Request, identifier: str = "me") -> Any:
-        owner = s.mailbox(request, ctx, identifier)
+        owner = s.mailbox(request, ctx, identifier, allow_shared=request.method == "GET")
         record = ensure_mailbox(ctx, owner["id"])
         if request.method == "PATCH":
             body = await c.json_body(request)
@@ -297,6 +302,11 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
             for suffix in ("{mid}/attachments", "{mid}/attachments/{aid}", "{mid}/attachments/{aid}/$value"):
                 router.add_api_route(f"{base}/{prefix}/{suffix}", attachments, methods=["GET"])
             router.add_api_route(f"{base}/{prefix}/{{mid}}/attachments", attachments, methods=["POST"])
+            router.add_api_route(
+                f"{base}/{prefix}/{{mid}}/attachments/createUploadSession",
+                upload_session,
+                methods=["POST"],
+            )
             router.add_api_route(f"{base}/{prefix}/{{mid}}", patch, methods=["PATCH"])
             router.add_api_route(f"{base}/{prefix}/{{mid}}", delete, methods=["DELETE"])
         router.add_api_route(f"{base}/sendMail", send_mail, methods=["POST"])

@@ -133,6 +133,7 @@ and calendar data use the same ownership check.
 | GET | `{mailbox}/messages/{id}`, `/messages/{id}/$value` | Message JSON or RFC 822 MIME; folder-qualified GET aliases also supported |
 | GET | `{mailbox}/messages/{id}/attachments`, `/attachments/{id}`, `/attachments/{id}/$value` | File attachment metadata, base64 content or bytes; folder-qualified aliases |
 | POST | `{mailbox}/messages/{id}/attachments` | File attachments smaller than 3 MiB; folder-qualified alias supported |
+| POST | `{mailbox}/messages/{id}/attachments/createUploadSession` | `AttachmentItem` upload session for sequential large file chunks |
 | PATCH, DELETE | `{mailbox}/messages/{id}`, `/mailFolders/{fid}/messages/{id}` | Read/flag/category updates; drafts also editable; delete moves to Deleted Items; folder membership checked |
 | POST | `{mailbox}/sendMail` | JSON message or base64 MIME; internal delivery; `saveToSentItems` |
 | POST | `{mailbox}/messages/{id}/send`, `/createReply`, `/createReplyAll`, `/createForward`, `/reply`, `/replyAll`, `/forward`, `/move`, `/copy` | Draft creation returns 201; sending returns 202; per-mailbox copies and new move/copy IDs |
@@ -167,6 +168,39 @@ create drafts. Attachment documents are rendered on demand
 and cached in the blob store; uploaded attachment bytes also use the blob store.
 Well-known folders include `inbox`, `drafts`, `sentitems`, `deleteditems`, `junkemail`,
 `archive`, `outbox`, `conversationhistory` and `msgfolderroot`.
+
+Shared mailbox reads are available only after the explicit control-plane action
+`grant_shared_mailbox` grants a caller to a mailbox. The delegated token must include
+`Mail.Read.Shared` or `Mail.ReadWrite.Shared`; selected GET mailbox/message routes honor
+the grant, while writes remain denied.
+
+Large file uploads return a Graph `201` upload session with `nextExpectedRanges: ["0"]`.
+The `uploadUrl` is a pre-authenticated opaque `outlook.office.com/api/v2.0/.../AttachmentSessions(...)`
+URL; subsequent PUT requests need no `Authorization` header. Intermediate PUTs return `200`
+with `ExpirationDateTime` and the next byte as `nextExpectedRanges` (for example, `["2097152"]`).
+The final PUT returns an empty `201` response with a `Location` URL containing the attachment id,
+which can be used with the Graph attachment metadata or `$value` endpoint. The local GET session
+status route is retained as a convenience for resumable clients.
+
+## Excel workbook endpoints
+
+| Method | Graph path | Notes |
+| --- | --- | --- |
+| GET | `/me/drive/items/{item-id}/workbook/worksheets` | Delegated Files permission; XLSX only |
+| GET | `/me/drive/items/{item-id}/workbook/worksheets/{sheet}` | Resolve sheet by name or stable id |
+| GET, PATCH | `/me/drive/items/{item-id}/workbook/worksheets/{sheet}/range(address='A1:B2')` | Scalar values matrix; PATCH persists back to XLSX bytes |
+
+Workbook APIs require delegated `Files.Read`/`Files.ReadWrite` (or `.All`) scopes and
+reuse Drive ACLs. Application-only tokens and unauthorized/private items are denied.
+Unsupported formulas, tables, named ranges, and non-A1 addresses are deliberate gaps.
+
+## SharePoint list and column creation
+
+`POST /sites/{site-id}/lists` creates a `genericList` or `documentLibrary` for an
+authorized site manager/administrator. `POST /sites/{site-id}/lists/{list-id}/columns`
+creates one simple `text`, `number`, `dateTime`, `choice`, `personOrGroup`, `boolean`,
+`currency`, or `hyperlink` column. Duplicate names return `409 nameAlreadyExists`;
+unsupported templates/types return Graph `400 invalidRequest`; site ACLs apply.
 
 Calendar dates use seven fractional digits. `Prefer: outlook.timezone="Pacific Standard Time"`
 and the world's Windows/IANA zones are supported. Teams events share join URLs with
@@ -258,8 +292,10 @@ transcript traversal is covered by `tests/e2e/test_cross_system.py`.
 - Directory soft-delete/recycle-bin recovery, arbitrary directory object types, license
   assignment writes, photo resizing/uploads and advanced Graph `$metadata` are absent.
 - Mail delivery is local to internal recipients. External SMTP, transport rules, MIME
-  fidelity beyond basic bodies/attachments, item/reference attachments and attachment
-  upload sessions are absent. Only the default mailbox/calendar is seeded.
+  fidelity beyond basic bodies/attachments, and item/reference attachments are absent.
+  Only the default mailbox/calendar is seeded. Microsoft recommends upload sessions only for
+  files from 3 MB through 150 MB; the emulator accepts smaller files for compact deterministic
+  tests and does not enforce that selection cutoff.
 - Calendar suggestions return a simplified valid slot, without optimization. Complex
   recurrence exceptions, complete organizer/attendee message workflows, occurrence-level
   recurrence editing and Outlook cancellation/deleted-folder behavior are simplified.
