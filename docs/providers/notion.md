@@ -1,7 +1,12 @@
 # Notion
 
-Local Notion public API emulator for `Notion-Version: 2022-06-28` and `2025-09-03`.
-The latter separates database containers from data sources. Reference contracts:
+The optional local MCP container runs the official `@notionhq/notion-mcp-server@2.5.2`
+unchanged (24 captured tools, reported server version `1.0.0`). See [MCP setup and
+known gaps](mcp.md); this is a separate contract from Notion's hosted MCP server.
+
+Local Notion public API emulator for `Notion-Version: 2022-06-28`, `2025-09-03`, and
+`2026-03-11`. The latter two separate database containers from data sources;
+markdown endpoints require `2026-03-11`. Reference contracts:
 [database](https://developers.notion.com/reference/database),
 [data source](https://developers.notion.com/reference/data-source),
 [blocks](https://developers.notion.com/reference/block),
@@ -228,10 +233,40 @@ last attempt's payload and response.
 `mint_token` is also available through `/_emulator/actions/mint_token` and is used by
 the core `/_emulator/tokens` endpoint.
 
+## API additions for the pinned MCP tools
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| POST | `/v1/pages/{page_id}/move` | Changes the page parent; updates both parents' child lists and inherited permissions, rejects cycles, returns the partial `{object,id}` page response |
+| GET | `/v1/data_sources/{data_source_id}/templates` | Returns `{templates,has_more,next_cursor}` with `id`, `name`, and `is_default`; supports `page_size` and `start_cursor` |
+| GET | `/v1/pages/{page_id}/markdown` | Returns `{object:"page_markdown",id,markdown,truncated,unknown_block_ids}` from the existing block tree |
+| PATCH | `/v1/pages/{page_id}/markdown` | Applies `replace_content` or ordered `update_content`; also supports the pinned schema's deprecated `insert_content` and `replace_content_range` operations |
+
+Moves enforce destination access and page editing capabilities. Markdown writes
+update real blocks, so subsequent block API reads observe the new content; invalid
+edits roll back without altering existing content. Version and read/update capability
+checks apply. Up to two deterministic templates per seeded data source are derived
+from its existing world-backed rows. They are readable as pages but excluded from
+ordinary source queries and workspace search. Query bodies may be omitted.
+
+References: [move page](https://developers.notion.com/reference/move-page),
+[template enumeration](https://developers.notion.com/reference/list-data-source-templates),
+and [markdown edits](https://developers.notion.com/reference/update-page-markdown).
+
 ## Known gaps
 
-* Supports the two requested versions; newer API versions, workspace administration,
-  teamspace management, database views/templates, and page markdown endpoints are absent.
+* Versions other than the three listed above, workspace administration, teamspace
+  management, database views, and template management are absent. Template
+  enumeration is supported.
+* Markdown reads render common blocks, inline formatting, links, code, media URLs,
+  and child page/database references. Writes parse headings, paragraphs, lists,
+  checkboxes, quotes, fenced code, dividers, and basic inline formatting. Enhanced
+  XML constructs, tables, nested formatting, and preservation of existing block IDs
+  through markdown replacement are not implemented. Unsupported blocks are exposed
+  in `unknown_block_ids`; writes involving them are rejected to avoid data loss.
+  Pages containing nested pages/databases require `allow_deleting_content` for a
+  markdown replacement; preserving these embedded objects during an edit is not
+  implemented. Use the block API for such edits.
 * Authorization consent is headless and uses the account picker plus optional
   `shared_page_ids`; it does not reproduce Notion's interactive page-selection UI.
 * Query formula filters evaluate stored scalar results. Formula computation supports
@@ -274,10 +309,11 @@ uv run ruff check src/emulators/providers/notion tests/providers/notion tests/sd
 uv run ruff format --check src/emulators/providers/notion tests/providers/notion tests/sdk/test_notion_http.py
 ```
 
-The SDK-contract location intentionally uses ordinary sync/async httpx clients,
-matching the brief's connector transport, through `emulator_intercept` and real
-vendor hostnames. No Notion SDK is installed in this environment, so these are live
-HTTP connector contracts rather than official Notion SDK verification.
+The SDK-folder tests use ordinary sync/async httpx clients through
+`emulator_intercept` and real vendor hostnames. The separate `test_mcp.py` launches
+the unchanged official Node MCP package and exercises all 24 advertised tools over
+stdio and the local HTTPS gateway. Install its optional locked npm dependencies as
+described in [MCP verification](mcp.md#contract-verification-and-upgrades).
 
 The fidelity-audit regressions cover malformed writes across every write endpoint,
 failed-write atomicity, empty capabilities, selected-page app access, scoped user
@@ -285,6 +321,6 @@ metadata, versioned list envelopes, cursor reuse, OAuth rotation/client binding,
 upload metadata/progress, archive ancestors, schema invariants, seed timestamps,
 webhook versions, and per-attempt signatures. An external in-process fuzz harness
 also exercised 1,802 nested malformed-input cases without server exceptions.
-The completed focused runs passed 144 provider tests, five live HTTP connector
-contracts, and ten repository end-to-end tests. Ruff and the Notion secret-pattern
-scan were clean. Three measured hub builds seeded Notion in 0.66–1.16 seconds.
+MCP API regressions additionally check template pagination and query exclusion,
+move cycles and parent membership, markdown/block round trips, failed-edit
+atomicity, deletion guards, and version/capability checks.

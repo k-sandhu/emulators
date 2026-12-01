@@ -1,0 +1,22 @@
+{
+  "verified_on": "2026-10-22",
+  "source": "https://github.com/XeroAPI/xero-mcp-server",
+  "package": "@xeroapi/xero-mcp-server",
+  "package_version": "0.0.17",
+  "tarball": "https://registry.npmjs.org/@xeroapi/xero-mcp-server/-/xero-mcp-server-0.0.17.tgz",
+  "integrity": "sha512-5i11VORUgqnMcrP4HDWFEcejR/r2mxXTvAtw6MZ+iQa+CfmPPfktvUekxGrOyBskuoIdX3hAVOAX6bbbEP+W4w==",
+  "hash_format": "SHA-256 of UTF-8 JSON, sorted keys, compact separators, ensure_ascii=false",
+  "package_lock_sha256": "b7a9b075ea23750197f3d0db74e26edc91e67ee337cdd4fb42361f769efb6f4b",
+  "contract_sha256": "9197a04505d8194673df89a05d97f0b9593c1aeeee598457379b1de4ea76e6d6",
+  "protocol_version_requested": "2025-03-26",
+  "server_info": {
+    "name": "Xero MCP Server",
+    "version": "1.0.0"
+  },
+  "tool_count": 51,
+  "launch_arguments": [],
+  "seed": "emulators",
+  "anchor": "2026-10-16",
+  "transport": "stdio",
+  "node_version_tested": "v22.17.0"
+}

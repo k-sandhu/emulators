@@ -54,6 +54,17 @@ or with Docker:
 docker compose up -d --build      # vendor hostnames as network aliases, see docs/howto/docker-compose.md
 ```
 
+To load and advertise only selected services, with gateway ports only:
+
+```bash
+uv run python scripts/gen_compose.py --providers stripe,slack --output .emulators/selected-compose.yml
+docker compose -f .emulators/selected-compose.yml up -d --build
+```
+
+Use `--publish none` for container-network access without host ports, or `--http-only` to skip TLS.
+Optional [official MCP packages](docs/providers/mcp.md) are pinned and run unchanged in separate
+containers; hosted-only MCP contracts are explicitly marked pending.
+
 ### From Python tests — keep the real URLs
 
 ```python
