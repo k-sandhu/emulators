@@ -342,6 +342,23 @@ def build(app: FastAPI, ctx: ProviderContext) -> None:
         category["Options"].append(option)
         return envelope(ctx, "Options", [option])
 
+    @app.post(BASE + "/TrackingCategories/{identifier}/Options/{option_id}")
+    async def update_option(request: Request, identifier: str, option_id: str) -> dict[str, Any]:
+        _, tenant = access(ctx, request, "TrackingCategories", write=True)
+        category = find(ctx, "TrackingCategories", tenant, identifier)
+        option = next((o for o in category["Options"] if o["TrackingOptionID"] == option_id), None)
+        if option is None:
+            missing()
+        data = fields(await payload(request))
+        name = data.get("Name", option["Name"])
+        status = data.get("Status", option["Status"])
+        if not isinstance(name, str) or not name.strip() or status not in {"ACTIVE", "ARCHIVED", "DELETED"}:
+            validation("Invalid tracking option name or status.")
+        if any(o is not option and o["Name"].casefold() == name.casefold() for o in category["Options"]):
+            validation("Option Name must be unique.")
+        option.update(Name=name, Status=status)
+        return envelope(ctx, "Options", [option])
+
     @app.put(BASE + "/CreditNotes/{identifier}/Allocations")
     async def allocate(request: Request, identifier: str) -> dict[str, Any]:
         _, tenant = access(ctx, request, "CreditNotes", write=True)

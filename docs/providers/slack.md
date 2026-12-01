@@ -298,7 +298,7 @@ bot). `response_url`s (`https://hooks.slack.com/commands|actions/T/<n>/<secret>`
 
 ## Known gaps
 
-* No Socket Mode (`apps.connections.open`, WebSocket), RTM, `admin.*`, canvases, lists, calls,
+* No RTM, `admin.*`, canvases, lists, calls,
   workflows, `conversations.inviteShared`/Connect invites, Enterprise Grid, `oauth.access` v1.
 * No built-in rate limiting (inject 429s with `/_emulator/faults`).
 * Retry delays are compressed for local tests; Slack's minute-scale retry schedule, delayed events,
@@ -333,3 +333,20 @@ binding/PKCE, webhook overrides and retry behavior. Source references:
 [incoming webhooks](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/),
 [Events API retries](https://docs.slack.dev/apis/events-api/), and
 [conversation scope filters](https://docs.slack.dev/apis/web-api/using-the-conversations-api/).
+
+## Socket Mode
+
+`configure_events` accepts `{"mode":"socket","events":[...]}` to select Socket Mode in place
+of HTTP delivery. Mint an app token with `POST /_emulator/tokens` and `{"type":"app"}`;
+`apps.connections.open` requires its `connections:write` scope in the Authorization header.
+The returned WebSocket URL has a single-use ticket valid for 30 seconds. The server sends
+`hello`, then `events_api` envelopes; acknowledge with `{"envelope_id":"..."}`. Unacknowledged
+messages are redelivered with the same envelope ID on reconnect. Reset clears tickets and pending
+events. Normal channel visibility and event subscriptions apply in either delivery mode.
+
+The current implementation retries on reconnect only; it does not implement timed retries,
+server-initiated disconnect messages, interactive Socket Mode payloads, connection balancing,
+or full multi-connection behavior. The default runtime does not include a Uvicorn WebSocket
+protocol backend, so a separately installed backend is required for network connections; the
+gateway's ASGI WebSocket route can be tested in process. See [Slack Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/)
+and [apps.connections.open](https://docs.slack.dev/reference/methods/apps.connections.open/).

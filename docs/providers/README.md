@@ -1,5 +1,8 @@
 # Provider reference
 
+See the [official MCP inventory](mcp.md) for pinned local MCP packages, exact captured tool
+contracts, and hosted servers whose emulation remains pending.
+
 One page per emulator: hostnames, auth flows and test credentials, endpoint tables, seeded data
 with concrete ids, webhooks and their signature scheme, `/_emulator/actions/*` simulations, and
 known gaps. Live credentials and seeded ids for the current seed are always available at

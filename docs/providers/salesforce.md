@@ -340,8 +340,7 @@ Salesforce SDK contract tests. They use synthetic credentials; obtain current te
 
 ## Known gaps
 
-* No Streaming API / CometD, Change Data Capture, platform events, PushTopics or Pub/Sub API (use outbound
-  messages or poll `updated`/`deleted`).
+* CometD Change Data Capture is limited to the subset described below; platform events, PushTopics and gRPC Pub/Sub are not implemented.
 * SOAP API: only `login`, `logout`, `getUserInfo`. No Metadata, Tooling (`/tooling` is 404), Apex REST/execute
   anonymous, Chatter feeds, UI API, Connect API, reports/dashboards, Flows, approvals, Bulk API 1.0 (XML).
 * Sharing: org-wide defaults and the role hierarchy only; no sharing rules, manual shares, teams, territories,
@@ -374,3 +373,22 @@ Salesforce SDK contract tests. They use synthetic credentials; obtain current te
 External-ID upsert response versions and `updateOnly` follow the official
 [upsert examples](https://developer.salesforce.com/docs/platform/api-rest/guide/dome-upsert.html)
 and [resource reference](https://developer.salesforce.com/docs/platform/api-rest/guide/resources-sobject-upsert-patch.html).
+
+## Change Data Capture via CometD
+
+`POST /cometd/62.0` accepts authenticated Bayeux JSON arrays and implements `/meta/handshake`,
+`/meta/connect`, `/meta/subscribe`, `/meta/unsubscribe`, and `/meta/disconnect`. Subscribe to
+`/data/AccountChangeEvent`, `ContactChangeEvent`, `OpportunityChangeEvent`, `LeadChangeEvent`,
+or `CaseChangeEvent` (all prefixed `/data/`). An `ext.replay` map supports `-1` (new events),
+`-2` (all retained events), or an exclusive replay ID. Connections are tied to the authenticated
+user; subscriptions require the existing View All Data equivalent. Record-level sharing does not filter change events. Changes are emitted only after successful direct REST
+sObject create, update, and delete operations. Events and clients are cleared on emulator reset.
+
+This is an immediate-poll subset of CometD: responses advertise a zero timeout, and clients must
+poll again. Retention lasts until reset, rather than Salesforce's retention period. It excludes
+composite, bulk, actions, and other mutation sources, `/data/ChangeEvents`, event-channel
+configuration, field-level permission refinements, gap/overflow events, and event schema discovery.
+Transaction keys, commit numbers, and schema IDs are emulator-generated. Streaming API platform
+events, PushTopics, and gRPC Pub/Sub are not implemented. See Salesforce's
+[change event headers](https://developer.salesforce.com/docs/platform/change-data-capture/guide/cdc-event-fields-header.html)
+and [replay documentation](https://developer.salesforce.com/docs/platform/api-streaming/guide/using-streaming-api-durability.html).

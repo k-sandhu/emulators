@@ -1,0 +1,19 @@
+[project]
+name = "emulators-reference-topologies"
+version = "0.1.0"
+description = "Declarative example company topologies for emulators"
+requires-python = ">=3.12"
+dependencies = ["emulators>=0.1.0"]
+
+[project.entry-points."emulators.topologies"]
+professional-services = "emulators_reference_topologies:professional_services"
+regional-freight = "emulators_reference_topologies:regional_freight"
+b2b-saas = "emulators_reference_topologies:b2b_saas"
+microsoft-advisory = "emulators_reference_topologies:microsoft_advisory"
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/emulators_reference_topologies"]

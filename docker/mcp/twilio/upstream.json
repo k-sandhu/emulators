@@ -1,0 +1,31 @@
+{
+  "verified_on": "2026-10-22",
+  "source": "https://github.com/twilio-labs/mcp",
+  "package": "@twilio-alpha/mcp",
+  "package_version": "0.7.0",
+  "tarball": "https://registry.npmjs.org/@twilio-alpha/mcp/-/mcp-0.7.0.tgz",
+  "integrity": "sha512-YsUde1pMXwqHm8Cvq9JdtsyvclVCC/f/V+FmxTNN04u5Qt5aapkbQgcfqBYQ0xcmvATBNswgPDo3MPVaCtZK8Q==",
+  "hash_format": "SHA-256 of UTF-8 JSON, sorted keys, compact separators, ensure_ascii=false",
+  "package_lock_sha256": "92d40db08e03c2cf151aafa43258e3204cc3b760e8b4c35da65012646e7de8ae",
+  "contract_sha256": "36351b00e7461ca5bce0b78cb1e561037af5233a2ca7eaa1cfd5193afa1199f8",
+  "protocol_version_requested": "2025-03-26",
+  "server_info": {
+    "name": "twilio-server",
+    "version": "0.0.1",
+    "capabilities": {
+      "resources": {},
+      "tools": {},
+      "prompts": {}
+    },
+    "instructions": "You are an agent to call Twilio APIs. If no accountSid is provided, you MUST use __TWILIO_ACCOUNT_SID__"
+  },
+  "tool_count": 197,
+  "launch_arguments": [
+    "--services",
+    "twilio_api_v2010"
+  ],
+  "seed": "emulators",
+  "anchor": "2026-10-16",
+  "transport": "stdio",
+  "node_version_tested": "v22.17.0"
+}

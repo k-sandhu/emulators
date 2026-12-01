@@ -1,0 +1,16 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "emulators-data-logistics"
+version = "0.1.0"
+description = "Fictional logistics data pack for emulators"
+requires-python = ">=3.12"
+dependencies = ["emulators>=0.1.0"]
+
+[project.entry-points."emulators.data_plugins"]
+logistics = "emulators_data_logistics:build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/emulators_data_logistics"]

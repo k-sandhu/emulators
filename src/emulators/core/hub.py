@@ -31,6 +31,7 @@ from starlette.routing import Mount, Route
 from emulators.core.app import build_provider_app
 from emulators.core.auth import TokenService
 from emulators.core.clock import Clock, parse_instant
+from emulators.core.data_plugins import load_world, selected_plugin
 from emulators.core.ids import IdFactory
 from emulators.core.middleware import FaultInjector, RequestJournal
 from emulators.core.provider import Provider, ProviderContext, env_settings
@@ -69,6 +70,7 @@ class EmulatorHub:
         *,
         seed: str | None = None,
         anchor: str | None = None,
+        data_plugin: str | None = None,
         clock: Clock | None = None,
         webhook_mode: str | None = None,
         webhook_transport: httpx.AsyncBaseTransport | None = None,
@@ -76,9 +78,8 @@ class EmulatorHub:
         lenient_clients: bool = True,
         extra_providers: Iterable[Provider] = (),
     ) -> None:
-        from emulators.world.generator import build_world
-
         self.seed = seed or os.environ.get("EMULATORS_SEED", DEFAULT_SEED)
+        self.data_plugin = selected_plugin(data_plugin)
         self.clock = clock or Clock(
             parse_instant(os.environ["EMULATORS_CLOCK"]) if os.environ.get("EMULATORS_CLOCK") else None
         )
@@ -86,7 +87,7 @@ class EmulatorHub:
         # Unpinned: anchor on the day that ended at least 10 hours ago, so "today's" seeded
         # activity (stamped up to anchor + 9h) is always in the past for a live clock.
         anchor_dt = parse_instant(anchor_text) if anchor_text else self.clock.now() - timedelta(hours=10)
-        self.world = build_world(self.seed, anchor_dt)
+        self.world = load_world(self.data_plugin, self.seed, anchor_dt)
         self.webhook_mode = webhook_mode or os.environ.get("EMULATORS_WEBHOOK_MODE", "async")
         self.webhook_transport = webhook_transport
         self.snapshots: dict[str, dict[str, Any]] = {}
@@ -109,7 +110,10 @@ class EmulatorHub:
         blobs = BlobStore()
         for name, provider in self.providers.items():
             store = Store(blobs)
-            ids = IdFactory(f"{self.seed}/{name}")
+            id_seed = (
+                self.seed if self.data_plugin == "halcyon" else f"{self.seed}/data-plugin/{self.data_plugin}"
+            )
+            ids = IdFactory(f"{id_seed}/{name}")
             merged = {
                 **env_settings(name),
                 **{k.upper(): v for k, v in (settings or {}).get(name, {}).items()},
