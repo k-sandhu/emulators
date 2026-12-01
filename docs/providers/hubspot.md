@@ -180,7 +180,8 @@ For seed `emulators` and anchor `2026-10-16`:
 
 Company and contact `client_since` and `preferred_meeting_platform` are seeded custom
 properties. Client companies and prospect companies derive from world clients;
-additional lead companies derive from world leads. Deal stages map world qualification,
+additional lead companies derive from world leads. World prospecting maps to the existing
+`appointmentscheduled` stage so all valid generated deals can seed. Deal stages map world qualification,
 analysis, proposal, negotiation, and closed stages into Sales Pipeline stage IDs.
 The Advisory Engagements pipeline (`1000001`, stages `10000001` through `10000007`)
 is available for newly created deals. Activity
