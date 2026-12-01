@@ -5,6 +5,7 @@ Run with: ``EMULATORS_PROVIDERS=quickbooks uv run pytest tests/sdk/test_quickboo
 
 from __future__ import annotations
 
+from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -21,6 +22,8 @@ from quickbooks.objects.detailline import SalesItemLine, SalesItemLineDetail
 from quickbooks.objects.invoice import Invoice
 from quickbooks.objects.item import Item
 from quickbooks.objects.payment import Payment, PaymentLine
+
+from emulators.core.hub import EmulatorHub
 
 pytestmark = pytest.mark.sdk
 
@@ -166,7 +169,7 @@ def test_batch_create_via_sdk(qb: QuickBooks) -> None:
     assert {c.DisplayName for c in result.successes} == {"SDK Batch A", "SDK Batch B"}
 
 
-def test_reports_and_cdc_via_client(qb: QuickBooks) -> None:
+def test_reports_and_cdc_via_client(qb: QuickBooks, emulator_hub: EmulatorHub) -> None:
     report = qb.get_report("ProfitAndLoss", {"date_macro": "All dates"})
     assert report["Header"]["ReportName"] == "ProfitAndLoss"
     assert report["Rows"]["Row"]
@@ -181,7 +184,8 @@ def test_reports_and_cdc_via_client(qb: QuickBooks) -> None:
     )
     assert total_assets == float(total_le)
 
-    cdc = qb.change_data_capture("Customer,Invoice", "2026-10-15T00:00:00-07:00")
+    changed_since = emulator_hub.clock.now() - timedelta(days=1)
+    cdc = qb.change_data_capture("Customer,Invoice", changed_since.isoformat(timespec="seconds"))
     assert "CDCResponse" in cdc
     user = qb.get_current_user()
     assert user["emailAddress"] == ADMIN_HINT
