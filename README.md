@@ -118,7 +118,7 @@ date; pin it with `EMULATORS_ANCHOR=2026-10-16` for byte-stable fixtures.
 
 * [Architecture](docs/architecture.md) · [Use from Python tests](docs/howto/python-tests.md) ·
   [Docker with real hostnames](docs/howto/docker-compose.md)
-* [Industry reference architectures](docs/howto/reference-architectures.md)
+* [Stack Lab](https://k-sandhu.github.io/emulators/) · [Industry reference architectures](docs/howto/reference-architectures.md)
 * Provider references: [docs/providers/](docs/providers/README.md) — hosts, auth, endpoints, seeded
   data, webhooks, actions and known gaps for each of the 19 emulators.
 * [Webhooks, simulations, faults and time](docs/howto/webhooks-faults-time.md)
