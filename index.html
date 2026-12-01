@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Build a local stack of SaaS API emulators and give coding agents a reproducible integration environment.">
   <meta name="theme-color" content="#173c4b">
-  <title>Stack Lab · Emulators</title>
+  <title>Local SaaS API emulators · Stack Lab</title>
   <link rel="stylesheet" href="styles.css">
   <script src="catalog.js" defer></script>
   <script src="app.js" defer></script>
@@ -15,15 +15,14 @@
   <div class="masthead">
     <header class="site-header shell">
       <a class="brand" href="#" aria-label="Emulators Stack Lab home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span> <span>Emulators<span class="brand-divider">/</span><span class="brand-sub">Stack Lab</span></span></a>
-      <nav aria-label="Main navigation"><a href="#launcher">Launcher</a><a href="#architectures">Architectures</a><a href="#agents">Agent setup</a></nav>
+      <nav aria-label="Main navigation"><a href="#launcher">Launch emulators</a><a href="#architectures">Example stacks</a><a href="#agents">Agent setup</a></nav>
       <a class="repo-link" href="https://github.com/k-sandhu/emulators">GitHub</a>
     </header>
     <main>
       <section class="hero shell" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <p class="eyebrow"><span aria-hidden="true"></span> Local SaaS API emulators</p>
-          <h1 id="hero-title">The SaaS stack,<br>on your machine.</h1>
-          <p class="hero-intro">Run the systems your app actually uses. Test with familiar API URLs and a shared fictional company, and give your agents a stack they can reset and replay.</p>
+          <h1 id="hero-title">Run SaaS API emulators locally.</h1>
+          <p class="hero-intro">Start local versions of the APIs your app uses, from Google Workspace and Microsoft 365 to Stripe and Slack. They come with test credentials and shared fictional data for your integration tests and coding agents.</p>
           <div class="hero-actions"><a class="button button-primary" href="#launcher">Build a stack</a><a class="button button-quiet" href="#agents">Set up an agent</a></div>
         </div>
         <div class="hero-diagram" role="img" aria-label="Your app or agent sends requests through the local gateway to the three providers selected in the advisory stack.">
@@ -41,7 +40,7 @@
       <div class="value-band"><div class="shell"><span><b aria-hidden="true">↳</b> Real vendor URLs</span><span><b aria-hidden="true">◈</b> Shared synthetic records</span><span><b aria-hidden="true">↺</b> Resettable state</span></div></div>
       <div class="paper">
         <section class="section shell" id="launcher" aria-labelledby="launcher-title">
-          <div class="section-head"><div><p class="section-kicker">Stack launcher</p><h2 id="launcher-title">Start with the systems you need.</h2></div><p>Pick a company example or choose your own providers. Run the generated setup from a checkout of the emulator repository.</p></div>
+          <div class="section-head"><h2 id="launcher-title">Choose which emulators to run.</h2><p>Pick a company example or choose your own providers. Run the generated setup from a checkout of the emulator repository.</p></div>
           <div class="builder">
             <div class="builder-settings">
               <div class="builder-heading"><h3>Choose providers</h3><span id="selection-count" class="count" aria-live="polite">3 selected</span></div>
@@ -63,21 +62,21 @@ uv run emulators serve --providers zoom,google,slack --no-provider-ports</code><
           </div>
         </section>
         <section class="section section-rules shell" id="architectures" aria-labelledby="architecture-title">
-          <div class="section-head"><div><p class="section-kicker">Reference architectures</p><h2 id="architecture-title">One industry, many possible stacks.</h2></div><p>Start from a fictional company’s workflow and swap the systems that match your own.</p></div>
+          <div class="section-head"><h2 id="architecture-title">See how companies connect their systems.</h2><p>Start from a fictional company’s workflow and swap the systems that match your own.</p></div>
           <div class="architecture-grid">
-            <article class="architecture-card"><span class="card-icon" aria-hidden="true">◈</span><h3>Advisory firm</h3><p>Archive a meeting transcript to a client folder, then post a link in the engagement channel.</p><p class="service-list">Zoom · Google · Slack</p><button class="text-button" type="button" data-open-preset="advisory">Use advisory stack</button></article>
-            <article class="architecture-card"><span class="card-icon" aria-hidden="true">▦</span><h3>Freight broker</h3><p>Use a delivery milestone to file proof of delivery, notify the recipient, and create an invoice.</p><p class="service-list">Airtable · Google · Twilio · QuickBooks</p><button class="text-button" type="button" data-open-preset="logistics">Use logistics stack</button></article>
-            <article class="architecture-card"><span class="card-icon" aria-hidden="true">✳</span><h3>B2B SaaS</h3><p>Process billing events, update the customer record, reconcile the ledger, and flag exceptions.</p><p class="service-list">Stripe · HubSpot · Xero · Slack</p><button class="text-button" type="button" data-open-preset="saas">Use SaaS stack</button></article>
+            <article class="architecture-card"><span class="card-icon" aria-hidden="true">◈</span><h3>Meeting archives for advisory firms</h3><p>Archive a meeting transcript to a client folder, then post a link in the engagement channel.</p><p class="service-list">Zoom · Google · Slack</p><button class="text-button" type="button" data-open-preset="advisory">Use advisory stack</button></article>
+            <article class="architecture-card"><span class="card-icon" aria-hidden="true">▦</span><h3>Delivery and billing for freight brokers</h3><p>Use a delivery milestone to file proof of delivery, notify the recipient, and create an invoice.</p><p class="service-list">Airtable · Google · Twilio · QuickBooks</p><button class="text-button" type="button" data-open-preset="logistics">Use logistics stack</button></article>
+            <article class="architecture-card"><span class="card-icon" aria-hidden="true">✳</span><h3>Billing operations for B2B SaaS</h3><p>Process billing events, update the customer record, reconcile the ledger, and flag exceptions.</p><p class="service-list">Stripe · HubSpot · Xero · Slack</p><button class="text-button" type="button" data-open-preset="saas">Use SaaS stack</button></article>
           </div>
           <p class="section-link"><a href="https://github.com/k-sandhu/emulators/pull/8">Read the diagrams and failure scenarios on GitHub</a></p>
         </section>
         <section class="agent-section" id="agents" aria-labelledby="agent-title">
           <div class="shell section agent-content">
-            <div><p class="section-kicker">Agent setup</p><h2 id="agent-title">Give your agent a real integration test.</h2><p>Share the chosen providers, the local gateway, and the outcome the agent should verify. Use the request journal to trace its work.</p><button class="button button-primary" type="button" id="open-agent">Build an agent prompt</button></div>
+            <div><h2 id="agent-title">Connect a coding agent to your local stack.</h2><p>Share the chosen providers, the local gateway, and the outcome the agent should verify. Use the request journal to trace its work.</p><button class="button button-primary" type="button" id="open-agent">Build an agent prompt</button></div>
             <div class="agent-steps">
-              <article><span class="step-mark" aria-hidden="true">⌘</span><div><h3>Start the local stack</h3><p>Launch with the generated command. Use the real vendor URL with the in-process test transport, or the documented local prefix in an HTTP client.</p></div></article>
-              <article><span class="step-mark" aria-hidden="true">◆</span><div><h3>Discover fixtures and credentials</h3><p>Check <code>/_emulator/health</code>, then use a provider’s <code>/_emulator/info</code> and <code>/_emulator/tokens</code> endpoints for synthetic test access.</p></div></article>
-              <article><span class="step-mark" aria-hidden="true">↺</span><div><h3>Run, inspect, and replay</h3><p>Assert the API response and persisted state. Use <code>/_emulator/requests</code> to inspect calls and reset the selected provider before a replay.</p></div></article>
+              <article><span class="step-mark" aria-hidden="true">⌘</span><div><h3>Start the emulators</h3><p>Launch with the generated command. Use the real vendor URL with the in-process test transport, or the documented local prefix in an HTTP client.</p></div></article>
+              <article><span class="step-mark" aria-hidden="true">◆</span><div><h3>Get synthetic test credentials</h3><p>Check <code>/_emulator/health</code>, then use a provider’s <code>/_emulator/info</code> and <code>/_emulator/tokens</code> endpoints for synthetic test access.</p></div></article>
+              <article><span class="step-mark" aria-hidden="true">↺</span><div><h3>Inspect requests and reset test state</h3><p>Assert the API response and persisted state. Use <code>/_emulator/requests</code> to inspect calls and reset the selected provider before a replay.</p></div></article>
               <details class="mcp-setup">
                 <summary>Connect a stdio MCP client</summary>
                 <p>The optional MCP stack runs pinned Notion, Twilio, and Xero packages against the local APIs. On a checkout with the <a href="https://github.com/k-sandhu/emulators/pull/5">MCP changes</a>, run this example from the repository root.</p>
@@ -90,7 +89,7 @@ docker compose -f .emulators/mcp-compose.yml up -d --wait emulators</code></pre>
           </div>
         </section>
         <section class="section shell progress-section" aria-labelledby="progress-title">
-          <div><p class="section-kicker">On GitHub</p><h2 id="progress-title">Follow the project.</h2></div>
+          <h2 id="progress-title">Provider docs and source code.</h2>
           <div class="progress-links"><a href="https://github.com/k-sandhu/emulators/tree/main/docs/providers"><strong>Provider reference</strong><span>Hosts, auth, endpoints, and known gaps</span></a><a href="https://github.com/k-sandhu/emulators/blob/main/docs/howto/python-tests.md"><strong>Python test guide</strong><span>In-process transport and SDK interception</span></a><a href="https://github.com/k-sandhu/emulators/pulls"><strong>Development and extensions</strong><span>Provider additions, industry fixtures, and topology plugins</span></a></div>
         </section>
       </div>
