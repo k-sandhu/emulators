@@ -15,6 +15,7 @@ from emulators.providers.notion.blocks import append
 from emulators.providers.notion.common import (
     NEW,
     allowed,
+    ancestors,
     authenticate,
     body,
     envelope,
@@ -23,8 +24,10 @@ from emulators.providers.notion.common import (
     paginate,
     policy,
     public,
+    record_by_id,
     require,
     serialize,
+    title_of,
     touch,
     version,
     world_user,
@@ -117,6 +120,50 @@ def validate_relations(
 
 
 def build(app: FastAPI, ctx: ProviderContext) -> None:
+    @app.post("/v1/pages/{page_id}/move")
+    async def move(page_id: str, request: Request) -> dict[str, Any]:
+        grant = authenticate(request, ctx)
+        capability(grant, "update_content")
+        record = require(ctx, grant, "pages", page_id, write=True)
+        editable(ctx, record)
+        raw = (await body(request)).get("parent")
+        if isinstance(raw, dict) and raw.get("type") == "workspace":
+            raw = {"workspace": True}
+        if isinstance(raw, dict) and "database_id" in raw:
+            db = require(ctx, grant, "databases", raw["database_id"], write=True)
+            if len(db["_sources"]) != 1:
+                invalid("Specify a data_source_id for a multi-source database.")
+            raw = {"data_source_id": db["_sources"][0]}
+        parent, target, specs = parent_for(ctx, grant, raw, request)
+        if any(a["id"] == record["id"] for a in (ancestors(ctx, target) if "id" in target else [])):
+            invalid("A page cannot be moved into itself or its descendants.")
+        previous = record_by_id(ctx, record["parent"].get(record["parent"]["type"], ""))
+        old_properties = record["properties"]
+        title = title_of(record)
+        supplied = {}
+        for name, spec in specs.items():
+            if spec["type"] == "title":
+                supplied[name] = {"title": [{"text": {"content": title}}]}
+            elif name in old_properties and old_properties[name]["type"] == spec["type"]:
+                supplied[name] = old_properties[name]
+        properties = values(ctx, copy.deepcopy(specs), supplied)
+        if previous and record["id"] in previous.get("_children", []):
+            previous["_children"].remove(record["id"])
+            touch(ctx, previous, grant)
+        record.update(parent=parent, properties=properties)
+        record.update(policy(target))
+        # Descendants inherit the destination's access just as newly created children do.
+        for collection in ("pages", "blocks", "databases", "data_sources"):
+            for child in ctx.store[collection]:
+                if any(a["id"] == record["id"] for a in ancestors(ctx, child)):
+                    child.update(policy(target))
+        if parent["type"] == "page_id" and record["id"] not in target["_children"]:
+            target["_children"].append(record["id"])
+            touch(ctx, target, grant)
+        touch(ctx, record, grant)
+        await emit(ctx, "page.moved", record["id"])
+        return {"object": "page", "id": record["id"]}
+
     @app.post("/v1/pages")
     async def create(request: Request) -> dict[str, Any]:
         grant = authenticate(request, ctx)

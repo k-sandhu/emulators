@@ -1,5 +1,10 @@
 # Twilio
 
+The optional MCP container runs the Twilio Labs alpha `@twilio-alpha/mcp@0.7.0`
+unchanged with `--services twilio_api_v2010` (197 captured tools, reported server
+version `0.0.1`). This experimental project is not supported by Twilio Support.
+See [MCP setup and known gaps](mcp.md).
+
 The `twilio` provider emulates one Twilio account for Halcyon Advisory Group:
 Programmable Messaging (SMS/MMS/WhatsApp), Messaging Services, Verify v2, Lookup
 v1/v2, basic Programmable Voice (Calls + Recordings) and the Conversations API. It
@@ -279,7 +284,7 @@ account's own Twilio numbers are `nonFixedVoip` / "Twilio Inc.".
 | GET | `/2010-04-01/Accounts/{A}/Calls/{CA}.json` | Fetch |
 | POST | `/2010-04-01/Accounts/{A}/Calls/{CA}.json` | `Status=completed` hangs up an in-progress call, `Status=canceled` cancels a queued/ringing one; anything on a finished call is `400` / 21220; `Url`/`Twiml` accepted |
 | GET/POST | `/2010-04-01/Accounts/{A}/Calls/{CA}/Recordings.json` | Call recordings |
-| GET/DELETE | `/2010-04-01/Accounts/{A}/Calls/{CA}/Recordings/{RE}.json` | The recording through its call |
+| GET/POST/DELETE | `/2010-04-01/Accounts/{A}/Calls/{CA}/Recordings/{RE}.json` | Fetch, change recording status, or delete through its call |
 | GET | `/2010-04-01/Accounts/{A}/Recordings.json` | List (filter `CallSid`) |
 | GET/DELETE | `/2010-04-01/Accounts/{A}/Recordings/{RE}.json` | Fetch / delete |
 | GET | `/2010-04-01/Accounts/{A}/Recordings/{RE}` (also `.wav`, `.mp3`) | Audio bytes: real WAV, and a real (silent) MPEG-1 Layer III stream for `.mp3`, generated lazily |
@@ -415,16 +420,68 @@ does not retry HTTP errors).
 | `advance_call` | `{"sid", "status"?}` | Advances a call's status (`ringing`, `in-progress`, `completed`, `busy`, `no-answer`, `canceled`, `failed`), firing progress callbacks; moves out of a finished call or backwards are 400 |
 | `mint_token` | `{"test"?}` | Backs `POST /_emulator/tokens`: returns the account's Basic credentials |
 
+## Additional 2010 API resources for the pinned MCP profile
+
+The 197 operations in the selected MCP profile use the OpenAPI specification
+shipped inside `@twilio-alpha/mcp@0.7.0`. The derived `api_v2010.json` records each
+operation's exact method, path, success status, form schema, response envelope,
+and shared model definitions, together with the upstream file's SHA-256. Existing
+messaging/voice handlers take precedence; the added handlers implement the remaining
+operations using the same account auth, store, error envelope, and pagination.
+
+Paths in this table are relative to `/2010-04-01/Accounts/{AccountSid}` and end in
+`.json` unless indicated otherwise. The checked-in metadata is the exhaustive
+method/path list.
+
+| Resource family | Methods and behavior |
+| --- | --- |
+| `/Addresses`, `/Applications`, `/Queues` | List/create/fetch/update/delete; queue members have fetch/list/update operations |
+| `/Conferences` and `/Participants` | Seeded conference list/fetch/update; participant create/fetch/list/update/delete, label lookup and conference-name creation |
+| `/SIP/Domains`, `/SIP/IpAccessControlLists`, `/SIP/CredentialLists` | Stateful CRUD, IP addresses/credentials, domain and registration mappings with parent ownership checks |
+| `/Calls/{CallSid}/Recordings`, `/Streams`, `/Siprec`, `/Transcriptions`, `/Payments`, `/UserDefinedMessages`, `/UserDefinedMessageSubscriptions`, `/Events` | Pinned create/read/update/delete operations, including recording status, stream validation, and payment idempotency |
+| `/Recordings/{RecordingSid}/Transcriptions`, `/AddOnResults` | Transcript views and deletion; add-on result/payload reads and local payload redirect/data |
+| `/IncomingPhoneNumbers/{Local,Mobile,TollFree}` and `/AssignedAddOns` | Typed number purchases/lists and assigned add-on/extension lifecycle |
+| `/Usage/Triggers`, `/Tokens`, `/SigningKeys` | Trigger CRUD, synthetic ICE token creation, and key lifecycle |
+| `/ConnectApps`, `/AuthorizedConnectApps`, `/OutgoingCallerIds`, `/Notifications`, `/Transcriptions`, `/SMS/ShortCodes` | Read/update/delete operations where advertised; caller-ID validation requests return the official validation-request shape |
+
+Resources normally provisioned through Console or TwiML have deterministic fixtures
+derived from the shared world: conference and recording, queue/member, connect app,
+caller ID, short code, notification, transcript, and add-on result/payload. New
+resources persist, are scoped to the owning account and parent, and participate in
+reset. Transcription deletion removes its global and recording-scoped views.
+Conference recordings also appear in the account-wide recording collection; status
+updates and deletion remain consistent across both URLs. Deleting a recording
+removes its transcripts and add-on resources.
+Message-feedback and call-recording creation return the upstream-specified `200`;
+starting a call recording requires an in-progress call.
+
+`tests/providers/twilio/test_mcp.py` runs all 197 tools through the unchanged Node
+package and compares exercised names with the live tool list. It validates
+responses, API statuses and persisted mutations, with explicit assertions for the
+32 upstream delete failures. Additional HTTP tests cover ownership, malformed forms,
+pagination, label lookup, invalid-write atomicity, repeated token/validation requests,
+and alias deletion.
+
+Regenerate the metadata from the installed locked package with:
+
+```bash
+node tests/providers/twilio/extract_mcp_schema.cjs
+uv run pytest tests/providers/twilio tests/test_mcp_packages.py -q
+```
+
+The extraction uses build/test dependencies already present in the MCP package;
+the Python emulator has no new runtime dependency.
+
 ## Known gaps
 
 - TwiML is executed only for inbound-message `<Message>` replies; voice TwiML
   (`<Dial>`, `<Gather>`, `<Record>`, …) is fetched/accepted but not
-  interpreted. Conferences, Queues, Addresses, Applications, OutgoingCallerIds,
-  ConnectApps, Notifications, Transcriptions and ShortCodes exist only as
-  always-empty lists (no create/update), and there are no SIP endpoints.
+  interpreted. The additional 2010 resources described above are stateful API
+  models; no SIP/RTP endpoint, TURN relay, WebSocket media stream, speech engine,
+  or payment processor is started. ICE URLs and payment sessions are synthetic.
 - Only the `api` (2010), Messaging, Verify, Lookups and Conversations products
   are implemented — no Studio, Sync, TaskRouter, Notify, Flex, Voice
-  recordings transcription, Short Codes subresources, Alpha Sender management,
+  transcription processing, Alpha Sender management,
   Conversations webhooks/scoped webhooks (the `webhooks` link is dangling),
   or Verify rate-limits/entities/TOTP/push subresources.
 - **Test credentials** are an alias of the main account and may call every
@@ -457,4 +514,8 @@ does not retry HTTP errors).
 - Webhook responses other than the inbound-message TwiML are not interpreted
   (a voice `Url` replying with TwiML does not change the call).
 - Prices are flat per segment/minute approximations, not Twilio's rate card.
+- The pinned MCP package attempts to parse JSON after all 32 successful HTTP 204
+  deletes and returns JSON-RPC error `-32603`. Deletion has still occurred. Tests
+  verify both layers; the package and API responses remain unchanged. See
+  [MCP package limitations](mcp.md).
 
