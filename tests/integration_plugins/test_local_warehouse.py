@@ -279,17 +279,33 @@ def test_wheel_build_and_console_entry(tmp_path: Path) -> None:
         text=True,
     )
     wheel = next(wheels.glob("*.whl"))
-    environment = tmp_path / "venv"
-    subprocess.run([uv, "venv", "--offline", str(environment)], check=True, capture_output=True, text=True)
-    python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    installed = tmp_path / "installed"
+    # Use the test environment's locked dependencies. A frozen sync caches the
+    # wheels but does not need to fetch the index metadata for a new resolution.
     subprocess.run(
-        [uv, "pip", "install", "--offline", "--python", str(python), str(wheel)],
+        [
+            uv,
+            "pip",
+            "install",
+            "--offline",
+            "--no-deps",
+            "--python",
+            sys.executable,
+            "--target",
+            str(installed),
+            str(wheel),
+        ],
         check=True,
         capture_output=True,
         text=True,
     )
-    script = environment / (
-        "Scripts/emulators-warehouse.exe" if os.name == "nt" else "bin/emulators-warehouse"
+    script = installed / "bin" / ("emulators-warehouse.exe" if os.name == "nt" else "emulators-warehouse")
+    result = subprocess.run(
+        [str(script), "--help"],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(installed)},
+        check=True,
+        capture_output=True,
+        text=True,
     )
-    result = subprocess.run([str(script), "--help"], cwd=tmp_path, check=True, capture_output=True, text=True)
     assert "refresh" in result.stdout and "ingest" in result.stdout
