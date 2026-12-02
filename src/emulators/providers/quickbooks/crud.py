@@ -486,7 +486,7 @@ def after_change(ctx: ProviderContext) -> None:
             refresh_hierarchy(ctx, entity, record, {str(record["Id"])})
     previous = {
         (entity, r["Id"]): (r.get("Balance"), copy.deepcopy(r.get("LinkedTxn")))
-        for entity in ("Invoice", "Bill")
+        for entity in ("Invoice", "Bill", "CreditMemo")
         for r in collection(ctx, entity)
         if not r.get("_deleted")
     }
@@ -601,6 +601,24 @@ def update_entity(
     record.pop("_pdf_blob", None)
     compute_totals(ctx, entity, record)
     apply_defaults(ctx, entity, record)
+    if entity in {"CreditMemo", "Invoice"} and has_credit_allocation(ctx, entity, str(record_id)):
+        financial_fields = (
+            "Line",
+            "TxnTaxDetail",
+            "CustomerRef",
+            "TxnDate",
+            "CurrencyRef",
+            "ExchangeRate",
+            "TotalAmt",
+        )
+        if any(record.get(field) != existing.get(field) for field in financial_fields):
+            fail(
+                ctx,
+                400,
+                "Business Validation Error",
+                "A transaction linked to an applied credit memo cannot be financially changed.",
+                "6000",
+            )
     touch(ctx, record)
     record["sparse"] = False
     collection(ctx, entity).put_as(str(record_id), record)
@@ -627,6 +645,8 @@ def delete_entity(
     supplied = payload.get("SyncToken")
     if supplied is None or str(supplied) != str(existing.get("SyncToken", "0")):
         fail(ctx, 400, "Stale Object Error", "Stale Object Error : SyncToken does not match.", "5010")
+    if entity == "CreditMemo" and has_credit_allocation(ctx, entity, str(record_id)):
+        fail(ctx, 400, "Business Validation Error", "An applied credit memo cannot be deleted.", "6000")
     if entity == "Invoice":
         unlink_invoice(ctx, str(record_id))
     existing["_deleted"] = True
@@ -675,6 +695,20 @@ def void_entity(
     touch(ctx, existing)
     after_change(ctx)
     return existing, [(entity, str(record_id), "Void")]
+
+
+def has_credit_allocation(ctx: ProviderContext, entity: str, record_id: str) -> bool:
+    """Live payment links must not outlive or misstate the transactions they consume."""
+    for payment in collection(ctx, "Payment"):
+        if payment.get("_deleted") or payment.get("_voided"):
+            continue
+        for line in payment.get("Line") or []:
+            links = line.get("LinkedTxn") or []
+            if not any(link.get("TxnType") == "CreditMemo" for link in links):
+                continue
+            if any(link.get("TxnType") == entity and str(link.get("TxnId")) == record_id for link in links):
+                return True
+    return False
 
 
 def unlink_invoice(ctx: ProviderContext, record_id: str) -> None:

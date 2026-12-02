@@ -305,3 +305,22 @@ def test_oauth_refresh_invalidates_old_access_and_reused_code_revokes_connection
         stripe.OAuth.token(grant_type="authorization_code", code=code.token, client_secret=SECRET_KEY)
     with pytest.raises(stripe.AuthenticationError):
         stripe.Customer.list(api_key=fresh.access_token)
+
+
+def test_connect_account_and_transfer_with_sdk(emulator_intercept: object) -> None:
+    account = stripe.Account.create(type="custom", country="US", email="finance@halcyonadvisory.example")
+    server = emulator_intercept
+    response = httpx.post(
+        server.url_for("stripe") + "/_emulator/actions/activate_connected_account",
+        json={"account": account.id},
+    )
+    assert response.status_code == 200
+    transfer = stripe.Transfer.create(
+        amount=100, currency="usd", destination=account.id, idempotency_key="sdk-connect-transfer"
+    )
+    assert stripe.Transfer.retrieve(transfer.id).destination == account.id
+    replay = stripe.Transfer.create(
+        amount=100, currency="usd", destination=account.id, idempotency_key="sdk-connect-transfer"
+    )
+    assert replay.id == transfer.id
+    assert stripe.Account.delete(account.id).deleted

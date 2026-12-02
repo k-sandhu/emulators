@@ -54,6 +54,8 @@ RESOURCES = {
     "test_helpers/test_clocks": ("clock", "test_helpers.test_clock"),
     "files": ("file", "file"),
     "invoice_payments": ("inpay", "invoice_payment"),
+    "accounts": ("acct", "account"),
+    "transfers": ("tr", "transfer"),
 }
 PREFIX_COLLECTION = {prefix + "_": collection for collection, (prefix, _) in RESOURCES.items()}
 CATALOG = {"products", "prices"}
@@ -73,6 +75,7 @@ class BaseAPI:
         self.publishable = False
         self.scopes: list[str] = []
         self.time_override = False
+        self.connected_account: str | None = None
         self.now = int(ctx.world.anchor.timestamp()) if seed else ctx.clock.timestamp()
 
     def authorize(self, collection: str, operation: str = "read") -> None:
@@ -136,11 +139,16 @@ class BaseAPI:
             )
         account = self.request.headers.get("stripe-account")
         if account and account != self.ctx.world.org.stripe_account_id:
-            fail(
-                f"The provided key does not have access to account '{account}'.",
-                status=403,
-                code="account_invalid",
-            )
+            connected = self.ctx.store.collection("accounts").get(account)
+            if not connected or connected.get("deleted"):
+                fail(
+                    f"The provided key does not have access to account '{account}'.",
+                    status=403,
+                    code="account_invalid",
+                )
+            if collection not in {"account", "balance", "transfers", "balance_transactions"}:
+                fail("This connected account resource is not available.", status=403)
+            self.connected_account = account
         if self.customer_scope and collection not in CATALOG | {
             "customers",
             "payment_methods",
@@ -159,6 +167,11 @@ class BaseAPI:
             fail("This API key does not have permission to modify the product catalog.", status=403)
 
     def visible(self, collection: str, record: Record) -> bool:
+        if (
+            collection in {"transfers", "balance_transactions"}
+            and record.get("_account") != self.connected_account
+        ):
+            return False
         if not self.customer_scope or collection in CATALOG:
             return True
         customer = record["id"] if collection == "customers" else record.get("customer")

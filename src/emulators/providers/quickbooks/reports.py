@@ -167,6 +167,8 @@ def _cash_adjusted_postings(ctx: ProviderContext, params: dict[str, str]) -> lis
         for payment in ctx.store.collection(payment_type):
             if payment.get("_deleted") or payment.get("_voided"):
                 continue
+            if payment_type == "Payment" and not money(payment.get("TotalAmt")):
+                continue
             for line in payment.get("Line") or []:
                 for linked in line.get("LinkedTxn") or []:
                     if linked.get("TxnType") != source_type:
@@ -392,6 +394,8 @@ def _profit_and_loss(
 
 
 def _balance_sheet(ctx: ProviderContext, params: dict[str, str]) -> dict[str, Any]:
+    if params.get("accounting_method", "").lower() == "cash":
+        fail(ctx, 400, "Invalid report", "Cash-basis BalanceSheet is not supported.", "6000")
     _, end, start_s, end_s = _period(ctx, params)
     balances = account_balances(ctx, end=end)
     accounts = ctx.store.collection("Account")

@@ -11,6 +11,7 @@ from emulators.providers.stripe.wire import Record, boolean, fail, integer
 HASHES = {
     "metadata",
     "address",
+    "business_profile",
     "shipping",
     "invoice_settings",
     "billing_details",

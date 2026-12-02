@@ -48,6 +48,8 @@ class StripeAPI(CommerceAPI):
         if collection == "balance" and method == "GET" and not record_id:
             return self.balance()
         if collection == "account" and method == "GET" and not record_id:
+            if self.connected_account:
+                return self.get("accounts", self.connected_account)
             return {
                 "id": self.ctx.world.org.stripe_account_id,
                 "object": "account",
@@ -63,6 +65,12 @@ class StripeAPI(CommerceAPI):
             }
         if collection not in RESOURCES:
             fail("Unrecognized request URL.", status=404)
+        if collection in {"accounts", "transfers"}:
+            from emulators.providers.stripe.connect import connect_route
+
+            result = await connect_route(self, collection, record_id, operation, method, p)
+            if result is not None:
+                return result
         if method == "GET" and record_id == "search" and collection in SEARCHABLE and not operation:
             return self.search(collection)
         if collection == "customers":
