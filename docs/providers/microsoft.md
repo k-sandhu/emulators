@@ -172,15 +172,15 @@ Well-known folders include `inbox`, `drafts`, `sentitems`, `deleteditems`, `junk
 Shared mailbox reads are available only after the explicit control-plane action
 `grant_shared_mailbox` grants a caller to a mailbox. The delegated token must include
 `Mail.Read.Shared` or `Mail.ReadWrite.Shared`; selected GET mailbox/message routes honor
-the grant, while writes remain denied.
+the grant, while mailbox settings and writes remain denied.
 
 Large file uploads return a Graph `201` upload session with `nextExpectedRanges: ["0"]`.
 The `uploadUrl` is a pre-authenticated opaque `outlook.office.com/api/v2.0/.../AttachmentSessions(...)`
 URL; subsequent PUT requests need no `Authorization` header. Intermediate PUTs return `200`
 with `ExpirationDateTime` and the next byte as `nextExpectedRanges` (for example, `["2097152"]`).
 The final PUT returns an empty `201` response with a `Location` URL containing the attachment id,
-which can be used with the Graph attachment metadata or `$value` endpoint. The local GET session
-status route is retained as a convenience for resumable clients.
+which can be used with the Graph attachment metadata or `$value` endpoint. Clients may also issue
+a GET to the same pre-authenticated upload URL to check progress.
 
 ## Excel workbook endpoints
 
@@ -196,11 +196,13 @@ Unsupported formulas, tables, named ranges, and non-A1 addresses are deliberate 
 
 ## SharePoint list and column creation
 
-`POST /sites/{site-id}/lists` creates a `genericList` or `documentLibrary` for an
-authorized site manager/administrator. `POST /sites/{site-id}/lists/{list-id}/columns`
-creates one simple `text`, `number`, `dateTime`, `choice`, `personOrGroup`, `boolean`,
-`currency`, or `hyperlink` column. Duplicate names return `409 nameAlreadyExists`;
-unsupported templates/types return Graph `400 invalidRequest`; site ACLs apply.
+`POST /sites/{site-id}/lists` creates a `genericList` for an authorized site manager/administrator,
+including the default `Title` column and validated inline `columns` definitions. `POST
+/sites/{site-id}/lists/{list-id}/columns` creates one simple `text`, `number`, `dateTime`,
+`choice`, `personOrGroup`, `boolean`, `currency`, or `hyperlink` column. Duplicate names return
+`409 nameAlreadyExists`; malformed definitions and unsupported templates/types return Graph
+`400 invalidRequest`; site ACLs and delegated `Sites.Manage.All` apply. Existing seeded document
+libraries remain readable, but new document-library creation is not modeled.
 
 Calendar dates use seven fractional digits. `Prefer: outlook.timezone="Pacific Standard Time"`
 and the world's Windows/IANA zones are supported. Teams events share join URLs with

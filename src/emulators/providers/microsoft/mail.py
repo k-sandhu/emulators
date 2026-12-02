@@ -266,7 +266,7 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
         return Response(status_code=202)
 
     async def settings(request: Request, identifier: str = "me") -> Any:
-        owner = s.mailbox(request, ctx, identifier, allow_shared=request.method == "GET")
+        owner = s.mailbox(request, ctx, identifier)
         record = ensure_mailbox(ctx, owner["id"])
         if request.method == "PATCH":
             body = await c.json_body(request)

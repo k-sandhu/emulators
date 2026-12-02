@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import Request
 
 from emulators.core.provider import ProviderContext
-from emulators.providers.microsoft import common
+from emulators.providers.microsoft import common, drive_upload
 from emulators.providers.microsoft import drive_model as dm
 
 MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -22,14 +22,13 @@ RANGE = re.compile(r"^([A-Za-z]{1,3}[1-9][0-9]*)(?::([A-Za-z]{1,3}[1-9][0-9]*))?
 
 
 def _require(
-    request: Request,
     ctx: ProviderContext,
     drive: dict[str, Any],
-    item: dict[str, Any],
+    item_id: str,
     p: common.Principal,
     *,
     write: bool = False,
-) -> bytes:
+) -> tuple[dict[str, Any], bytes]:
     if p.app_only:
         raise common.access_denied("Excel workbook APIs require delegated Files permissions.")
     scopes = {s.removeprefix("https://graph.microsoft.com/") for s in p.scopes}
@@ -38,7 +37,7 @@ def _require(
         raise common.access_denied("The token does not include a Files permission.")
     if write and not scopes.intersection({"Files.ReadWrite", "Files.ReadWrite.All"}):
         raise common.access_denied("The token does not include Files.ReadWrite permission.")
-    dm.require_item(ctx, drive["id"], item["id"], p, write=write)
+    item = dm.require_item(ctx, drive["id"], item_id, p, write=write)
     mime = item.get("file", {}).get("mimeType", "")
     if (
         not item.get("name", "").lower().endswith(".xlsx")
@@ -46,7 +45,7 @@ def _require(
     ):
         raise common.graph_error(400, "invalidRequest", "The item is not an Excel workbook.")
     data, _ = dm.content(ctx, item)
-    return data
+    return item, data
 
 
 def _parts(data: bytes) -> tuple[zipfile.ZipFile, dict[str, str], dict[str, str], list[str]]:
@@ -195,21 +194,23 @@ def _write(data: bytes, sheet_name: str, address: str, values: list[list[Any]]) 
         if item.attrib.get("r", "").isdigit()
     }
     for row_number, row_values in zip(range(r1, r2 + 1), values, strict=False):
-        row = rows.get(row_number) or ET.SubElement(sheet_data, f"{{{MAIN}}}row", {"r": str(row_number)})
+        row = rows.get(row_number)
+        if row is None:
+            row = ET.SubElement(sheet_data, f"{{{MAIN}}}row", {"r": str(row_number)})
         cells = {cell.attrib.get("r", ""): cell for cell in row.findall(f"{{{MAIN}}}c")}
         for column, value in zip(range(c1, c2 + 1), row_values, strict=False):
             letters, number = "", column
             while number:
                 number, remainder = divmod(number - 1, 26)
                 letters = chr(65 + remainder) + letters
-            cell = cells.get(f"{letters}{row_number}") or ET.SubElement(
-                row, f"{{{MAIN}}}c", {"r": f"{letters}{row_number}"}
-            )
+            if value is None:
+                continue
+            cell = cells.get(f"{letters}{row_number}")
+            if cell is None:
+                cell = ET.SubElement(row, f"{{{MAIN}}}c", {"r": f"{letters}{row_number}"})
             for child in list(cell):
                 cell.remove(child)
             cell.attrib.pop("t", None)
-            if value is None:
-                continue
             if isinstance(value, bool):
                 cell.attrib["t"] = "b"
                 ET.SubElement(cell, f"{{{MAIN}}}v").text = "1" if value else "0"
@@ -239,7 +240,7 @@ async def handle(
     operation: str,
     p: common.Principal,
 ) -> Any:
-    data = _require(request, ctx, drive, item, p, write=request.method == "PATCH")
+    item, data = _require(ctx, drive, item["id"], p, write=request.method == "PATCH")
     parts = operation.split("/")
     if len(parts) < 2 or parts[0] != "workbook" or parts[1] != "worksheets":
         raise common.graph_error(404, "itemNotFound", "Workbook resource not found.")
@@ -281,10 +282,9 @@ async def handle(
             payload = await dm.json_body(request)
             if set(payload) - {"values"} or not isinstance(payload.get("values"), list):
                 raise common.graph_error(400, "invalidRequest", "Only a values matrix can be patched.")
+            item, data = _require(ctx, drive, item["id"], p, write=True)
             updated = _write(data, sheet_name, match[1], payload["values"])
-            item["_blob"] = ctx.store.blobs.put(updated)
-            item["_uploaded"] = True
-            await dm.changed(ctx, item, content_changed=True)
+            await drive_upload.replace_content(ctx, item, updated, p)
             return {
                 "@odata.context": common.context_url(request, "microsoft.graph.workbookRange"),
                 **_read(updated, sheet_name, match[1]),

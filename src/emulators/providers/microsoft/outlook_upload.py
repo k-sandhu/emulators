@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import re
+import secrets
 from datetime import timedelta
+from hashlib import sha256
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
@@ -22,37 +25,31 @@ MAX_CHUNK = 4 * 1024 * 1024
 OUTLOOK_HOST = "outlook.office.com"
 
 
-def _session_path(session: dict[str, Any]) -> str:
+def _message_path(session: dict[str, Any]) -> str:
+    return f"Users('{session['owner']}')/Messages('{session['message']}')"
+
+
+def _session_url(request: Request, ctx: ProviderContext, session: dict[str, Any], token: str) -> str:
     """Use Outlook's opaque AttachmentSessions URL shape for pre-authenticated PUTs."""
-    return (
-        f"/api/v2.0/Users('{session['owner']}')/Messages('{session['message']}')/"
-        f"AttachmentSessions('{session['id']}')"
-    )
-
-
-def _session_url(request: Request, ctx: ProviderContext, session: dict[str, Any]) -> str:
     return url_for_host(
         request,
         ctx,
         OUTLOOK_HOST,
-        _session_path(session) + f"?authtoken={session['id']}",
+        f"/api/v2.0/{_message_path(session)}/AttachmentSessions('{session['id']}')?authtoken={token}",
     )
 
 
 def _location(request: Request, ctx: ProviderContext, session: dict[str, Any], attachment_id: str) -> str:
-    path = _session_path(session).replace("AttachmentSessions", "Attachments")
-    return url_for_host(request, ctx, OUTLOOK_HOST, path.replace(session["id"], attachment_id))
+    return url_for_host(
+        request, ctx, OUTLOOK_HOST, f"/api/v2.0/{_message_path(session)}/Attachments('{attachment_id}')"
+    )
 
 
 async def create_session(
     request: Request, ctx: ProviderContext, identifier: str = "me", mid: str = ""
 ) -> Any:
     owner = s.mailbox(request, ctx, identifier)
-    message = h.message(ctx, owner["id"], mid)
-    if not message["isDraft"]:
-        raise c.graph_error(
-            400, "ErrorInvalidOperation", "Attachments can only be uploaded to a draft message."
-        )
+    _draft_message(ctx, owner["id"], mid)
     body = await c.json_body(request)
     item = body.get("AttachmentItem")
     if not isinstance(item, dict) or item.get("attachmentType") != "file":
@@ -63,17 +60,19 @@ async def create_session(
         or not name
         or not isinstance(size, int)
         or isinstance(size, bool)
-        or size < 0
+        or size <= 0
         or size > MAX_SIZE
     ):
         raise c.graph_error(400, "ErrorInvalidParameter", "AttachmentItem.name and size are invalid.")
     if item.get("isInline", False) is not False and not isinstance(item.get("isInline"), bool):
         raise c.invalid_json()
     sid = ctx.ids.guid()
+    token = secrets.token_urlsafe(32)
     expiry = isoformat_z(ctx.clock.now() + timedelta(hours=1))
-    ctx.store[SESSIONS].put(
+    session = ctx.store[SESSIONS].put(
         {
             "id": sid,
+            "token_hash": sha256(token.encode()).hexdigest(),
             "owner": owner["id"],
             "message": mid,
             "name": name,
@@ -88,12 +87,21 @@ async def create_session(
     return JSONResponse(
         {
             "@odata.context": c.context_url(request, "microsoft.graph.uploadSession"),
-            "uploadUrl": _session_url(request, ctx, ctx.store[SESSIONS].get(sid)),
+            "uploadUrl": _session_url(request, ctx, session, token),
             "expirationDateTime": expiry,
-            "nextExpectedRanges": ["0"],
+            "nextExpectedRanges": ["0-"],
         },
         status_code=201,
     )
+
+
+def _draft_message(ctx: ProviderContext, owner: str, mid: str) -> dict[str, Any]:
+    message = h.message(ctx, owner, mid)
+    if not message["isDraft"]:
+        raise c.graph_error(
+            400, "ErrorInvalidOperation", "Attachments can only be uploaded to a draft message."
+        )
+    return message
 
 
 async def upload(
@@ -101,16 +109,22 @@ async def upload(
     ctx: ProviderContext,
     sid: str,
     *,
-    owner: str | None = None,
-    mid: str | None = None,
+    owner: str,
+    mid: str,
 ) -> Any:
-    session = ctx.store[SESSIONS].get(sid)
-    if session is None or parse_instant(session["expires"]) <= ctx.clock.now():
-        raise c.item_not_found()
-    if owner is not None and (owner != session["owner"] or mid != session["message"]):
+    sessions = ctx.store[SESSIONS]
+    session = sessions.get(sid)
+    token_hash = sha256(request.query_params.get("authtoken", "").encode()).hexdigest()
+    if (
+        session is None
+        or owner != session["owner"]
+        or mid != session["message"]
+        or parse_instant(session["expires"]) <= ctx.clock.now()
+        or not secrets.compare_digest(token_hash, session["token_hash"])
+    ):
         raise c.item_not_found()
     if request.method == "DELETE":
-        ctx.store[SESSIONS].delete(sid)
+        sessions.delete(sid)
         return Response(status_code=204)
     if request.method == "GET":
         return {"expirationDateTime": session["expires"], "nextExpectedRanges": [str(session["received"])]}
@@ -119,6 +133,8 @@ async def upload(
         raise c.graph_error(400, "invalidRange", "A valid Content-Range header is required.")
     start, end, total = map(int, match.groups())
     data = await request.body()
+    if sessions.get(sid) is not session or parse_instant(session["expires"]) <= ctx.clock.now():
+        raise c.item_not_found()
     if (
         total != session["size"]
         or start != session["received"]
@@ -128,17 +144,24 @@ async def upload(
         or len(data) > MAX_CHUNK
     ):
         raise c.graph_error(416, "invalidRange", "The byte range is invalid or out of order.")
+    message = _draft_message(ctx, owner, mid)
     session["chunks"].append(ctx.store.blobs.put(data))
     session["received"] = end + 1
     if session["received"] < total:
+        message_path = quote(_message_path(session), safe="/()'")
         return JSONResponse(
             {
+                "@odata.context": url_for_host(
+                    request,
+                    ctx,
+                    OUTLOOK_HOST,
+                    f"/api/v2.0/$metadata#{message_path}/AttachmentSessions/$entity",
+                ),
                 "ExpirationDateTime": session["expires"],
                 "nextExpectedRanges": [str(session["received"])],
             },
             status_code=200,
         )
-    message = h.message(ctx, session["owner"], session["message"])
     content = b"".join(ctx.store.blobs.get(chunk) for chunk in session["chunks"])
     attachment_id = s.outlook_id(ctx)
     item = {
@@ -155,8 +178,8 @@ async def upload(
     message["_attachments"].append(item)
     message["hasAttachments"] = True
     attachments.touch(ctx, message)
+    sessions.delete(sid)
     await h.changed(ctx, message, "updated")
-    ctx.store[SESSIONS].delete(sid)
     return Response(
         status_code=201,
         headers={
@@ -173,7 +196,3 @@ def register(app: Any, ctx: ProviderContext) -> None:
     )
     async def outlook_session_route(request: Request, owner: str, mid: str, sid: str) -> Any:
         return await upload(request, ctx, sid, owner=owner, mid=mid)
-
-    @app.api_route("/_api/v2.0/outlook-upload/{sid}", methods=["GET", "PUT", "DELETE"])
-    async def session_route(request: Request, sid: str) -> Any:
-        return await upload(request, ctx, sid)

@@ -24,6 +24,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
+from urllib.parse import unquote_plus
 
 from emulators.core.clock import Clock, isoformat_z
 
@@ -36,6 +37,16 @@ ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 ADMIN_PREFIX = "/_emulator"
 MAX_BODY_CAPTURE = 64 * 1024
 REDACT_HEADERS = {"authorization", "cookie", "x-api-key"}
+
+
+def _journal_query(raw: bytes) -> str:
+    """Keep the request query for debugging without recording upload credentials."""
+    fields = raw.decode("latin-1").split("&")
+    for index, parameter in enumerate(fields):
+        name, separator, _ = parameter.partition("=")
+        if separator and unquote_plus(name).casefold() == "authtoken":
+            fields[index] = f"{name}=<redacted>"
+    return "&".join(fields)
 
 
 def _header(scope: Scope, name: str) -> str | None:
@@ -265,7 +276,7 @@ class EmulatorMiddleware:
                         "method": method,
                         "host": headers.get("host", ""),
                         "path": path,
-                        "query": scope.get("query_string", b"").decode("latin-1"),
+                        "query": _journal_query(scope.get("query_string", b"")),
                         "headers": {k: _redact(k, v) for k, v in headers.items()},
                         "body": _decode_body(bytes(captured), headers.get("content-type", "")),
                         "status": status_holder["status"],

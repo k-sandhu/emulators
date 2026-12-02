@@ -21,6 +21,16 @@ SITES = "ms_sites"
 LISTS = "ms_lists"
 LIST_ITEMS = "ms_list_items"
 COLUMNS = "ms_list_columns"
+SUPPORTED_COLUMN_FACETS = (
+    "text",
+    "number",
+    "dateTime",
+    "choice",
+    "personOrGroup",
+    "boolean",
+    "currency",
+    "hyperlink",
+)
 
 
 def seed(ctx: ProviderContext) -> None:
@@ -148,6 +158,52 @@ def add_columns(ctx: ProviderContext, lid: str, names: list[str]) -> None:
         ctx.store[COLUMNS].put(record)
 
 
+def _column_record(ctx: ProviderContext, lid: str, payload: Any) -> dict[str, Any]:
+    """Validate one Graph column definition before a list mutation is persisted."""
+    if not isinstance(payload, dict):
+        raise common.graph_error(400, "invalidRequest", "Each column must be an object.")
+    name = payload.get("name") or payload.get("displayName")
+    facets = [key for key in SUPPORTED_COLUMN_FACETS if key in payload]
+    if not isinstance(name, str) or not name.strip() or len(facets) != 1:
+        raise common.graph_error(
+            400, "invalidRequest", "A column name and exactly one supported type are required."
+        )
+    if not isinstance(payload[facets[0]], dict):
+        raise common.graph_error(400, "invalidRequest", f"Column facet '{facets[0]}' must be an object.")
+    facet = copy.deepcopy(payload[facets[0]])
+    if facets[0] == "text":
+        if "maxLength" in facet and (
+            not isinstance(facet["maxLength"], int)
+            or isinstance(facet["maxLength"], bool)
+            or facet["maxLength"] <= 0
+        ):
+            raise common.graph_error(400, "invalidRequest", "text.maxLength must be a positive integer.")
+        if "allowMultipleLines" in facet and not isinstance(facet["allowMultipleLines"], bool):
+            raise common.graph_error(400, "invalidRequest", "text.allowMultipleLines must be boolean.")
+        facet.setdefault("allowMultipleLines", False)
+        facet.setdefault("maxLength", 255)
+    return {
+        "id": stable_guid(ctx.world.seed, "runtime-column", lid, name),
+        "name": name,
+        "displayName": payload.get("displayName", name),
+        "columnGroup": payload.get("columnGroup", "Custom Columns"),
+        "description": payload.get("description", ""),
+        "hidden": bool(payload.get("hidden", False)),
+        "readOnly": False,
+        "required": bool(payload.get("required", False)),
+        "indexed": bool(payload.get("indexed", False)),
+        "_list": lid,
+        facets[0]: facet,
+    }
+
+
+def _require_list_manage(p: common.Principal) -> None:
+    """Require the least-privileged delegated scope documented for list mutations."""
+    scopes = {scope.removeprefix("https://graph.microsoft.com/") for scope in p.scopes}
+    if "Sites.Manage.All" not in scopes:
+        raise common.access_denied("Sites.Manage.All is required for list mutations.")
+
+
 def require_site(
     ctx: ProviderContext, sid: str, p: common.Principal, *, write: bool = False
 ) -> dict[str, Any]:
@@ -244,21 +300,39 @@ async def list_dispatch(
                 raise common.graph_error(
                     405, "methodNotAllowed", "The HTTP method is not allowed on this resource."
                 )
+            _require_list_manage(p)
             require_site(ctx, site["id"], p, write=True)
             payload = await dm.json_body(request)
+            listings = ctx.store[LISTS].where(_site=site["id"])
             name = payload.get("displayName")
-            definition = payload.get("list")
+            definition = payload.get("list", {})
             if not isinstance(name, str) or not name.strip() or not isinstance(definition, dict):
                 raise common.graph_error(400, "invalidRequest", "displayName and list are required.")
             template = definition.get("template", "genericList")
-            if template not in {"genericList", "documentLibrary"}:
-                raise common.graph_error(400, "invalidRequest", "The list template is not supported.")
+            if template != "genericList":
+                raise common.graph_error(
+                    400, "invalidRequest", "Only the genericList template is supported for new lists."
+                )
+            inline_columns = payload.get("columns", [])
+            if not isinstance(inline_columns, list):
+                raise common.graph_error(400, "invalidRequest", "columns must be an array.")
             if any(existing["name"].casefold() == name.casefold() for existing in listings):
                 raise common.graph_error(409, "nameAlreadyExists", "A list with this name already exists.")
+            list_id = stable_guid(ctx.world.seed, "runtime-list", site["id"], name)
+            column_records = [_column_record(ctx, list_id, {"name": "Title", "text": {}, "required": True})]
+            seen_columns = {"title"}
+            for column_payload in inline_columns:
+                column = _column_record(ctx, list_id, column_payload)
+                column_key = column["name"].casefold()
+                if column_key in seen_columns:
+                    raise common.graph_error(
+                        409, "nameAlreadyExists", "A column with this name already exists."
+                    )
+                seen_columns.add(column_key)
+                column_records.append(column)
             timestamp = isoformat_z(ctx.clock.now())
-            lid = stable_guid(ctx.world.seed, "runtime-list", site["id"], name)
             listing = {
-                "id": lid,
+                "id": list_id,
                 "name": name,
                 "displayName": name,
                 "description": payload.get("description", ""),
@@ -273,6 +347,8 @@ async def list_dispatch(
                 "_site": site["id"],
             }
             ctx.store[LISTS].put(listing)
+            for column in column_records:
+                ctx.store[COLUMNS].put(column)
             return JSONResponse(dm.public(listing), status_code=201)
         raise common.graph_error(405, "methodNotAllowed", "The HTTP method is not allowed on this resource.")
     listing = next((r for r in listings if r["id"] == parts[0] or r["name"] == parts[0]), None)
@@ -286,45 +362,18 @@ async def list_dispatch(
     if len(parts) == 1:
         raise common.graph_error(405, "methodNotAllowed", "The HTTP method is not allowed on this resource.")
     if len(parts) > 1 and parts[1] == "columns" and request.method == "POST" and len(parts) == 2:
+        _require_list_manage(p)
         require_site(ctx, site["id"], p, write=True)
         payload = await dm.json_body(request)
-        name = payload.get("name") or payload.get("displayName")
-        facets = [
-            key
-            for key in (
-                "text",
-                "number",
-                "dateTime",
-                "choice",
-                "personOrGroup",
-                "boolean",
-                "currency",
-                "hyperlink",
-            )
-            if key in payload
-        ]
-        if not isinstance(name, str) or not name.strip() or len(facets) != 1:
-            raise common.graph_error(
-                400, "invalidRequest", "A column name and exactly one supported type are required."
-            )
+        if ctx.store[LISTS].get(listing["id"]) is not listing:
+            raise common.item_not_found()
+        column = _column_record(ctx, listing["id"], payload)
+        name = column["name"]
         columns = ctx.store[COLUMNS].where(_list=listing["id"])
         if any(column["name"].casefold() == name.casefold() for column in columns):
             raise common.graph_error(409, "nameAlreadyExists", "A column with this name already exists.")
-        record = {
-            "id": stable_guid(ctx.world.seed, "runtime-column", listing["id"], name),
-            "name": name,
-            "displayName": payload.get("displayName", name),
-            "columnGroup": payload.get("columnGroup", "Custom Columns"),
-            "description": payload.get("description", ""),
-            "hidden": bool(payload.get("hidden", False)),
-            "readOnly": False,
-            "required": bool(payload.get("required", False)),
-            "indexed": bool(payload.get("indexed", False)),
-            "_list": listing["id"],
-            facets[0]: copy.deepcopy(payload[facets[0]]),
-        }
-        ctx.store[COLUMNS].put(record)
-        return JSONResponse(dm.public(record), status_code=201)
+        ctx.store[COLUMNS].put(column)
+        return JSONResponse(dm.public(column), status_code=201)
     if len(parts) > 1 and parts[1] == "columns" and request.method == "GET":
         columns = ctx.store[COLUMNS].where(_list=listing["id"])
         if len(parts) == 2:
