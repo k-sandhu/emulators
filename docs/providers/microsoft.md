@@ -174,7 +174,7 @@ Shared mailbox reads are available only after the explicit control-plane action
 `Mail.Read.Shared` or `Mail.ReadWrite.Shared`; selected GET mailbox/message routes honor
 the grant, while mailbox settings and writes remain denied.
 
-Large file uploads return a Graph `201` upload session with `nextExpectedRanges: ["0"]`.
+Large file uploads return a Graph `201` upload session with `nextExpectedRanges: ["0-"]`.
 The `uploadUrl` is a pre-authenticated opaque `outlook.office.com/api/v2.0/.../AttachmentSessions(...)`
 URL; subsequent PUT requests need no `Authorization` header. Intermediate PUTs return `200`
 with `ExpirationDateTime` and the next byte as `nextExpectedRanges` (for example, `["2097152"]`).
