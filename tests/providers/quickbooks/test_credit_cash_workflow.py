@@ -43,7 +43,8 @@ async def test_zero_cash_credit_allocation_reconciles(qb) -> None:
         return summary_value(section(report.json(), "Income"))
 
     invoice = await post("invoice", sale(100))
-    credit = await post("creditmemo", sale(30))
+    credit = await post("creditmemo", {**sale(20), "TxnTaxDetail": {"TotalTax": 10}})
+    assert credit["TotalAmt"] == 30
     before = await income()
     customer_before = (await client.get(API + "/customer/" + customer["Id"], headers=headers)).json()[
         "Customer"
@@ -71,9 +72,8 @@ async def test_zero_cash_credit_allocation_reconciles(qb) -> None:
         API + "/reports/BalanceSheet", headers=headers, params={"accounting_method": "Cash"}
     )
     assert cash_balance.status_code == 400
-    assert (await client.get(API + "/invoice/" + invoice["Id"], headers=headers)).json()["Invoice"][
-        "Balance"
-    ] == 70
+    current_invoice = (await client.get(API + "/invoice/" + invoice["Id"], headers=headers)).json()["Invoice"]
+    assert current_invoice["Balance"] == 70
     assert (await client.get(API + "/creditmemo/" + credit["Id"], headers=headers)).json()["CreditMemo"][
         "Balance"
     ] == 0
@@ -81,6 +81,7 @@ async def test_zero_cash_credit_allocation_reconciles(qb) -> None:
     for params, patch in [
         ({"operation": "delete"}, {}),
         ({}, {"sparse": True, "Line": sale(10)["Line"]}),
+        ({}, {"sparse": True, "Line": current["Line"]}),
         ({}, {"sparse": True, "TxnDate": "2026-10-17"}),
     ]:
         result = await client.post(
@@ -91,6 +92,18 @@ async def test_zero_cash_credit_allocation_reconciles(qb) -> None:
         )
         assert result.status_code == 400
         assert result.json()["Fault"]["Error"][0]["code"] == "6000"
+    invoice_update = await client.post(
+        API + "/invoice",
+        headers=headers,
+        json={
+            "Id": invoice["Id"],
+            "SyncToken": current_invoice["SyncToken"],
+            "sparse": True,
+            "Line": sale(10)["Line"],
+        },
+    )
+    assert invoice_update.status_code == 400
+    assert invoice_update.json()["Fault"]["Error"][0]["code"] == "6000"
     unchanged = (await client.get(API + "/creditmemo/" + credit["Id"], headers=headers)).json()["CreditMemo"]
     assert unchanged["Balance"] == 0 and unchanged["TotalAmt"] == 30
     assert (await client.get(API + "/customer/" + customer["Id"], headers=headers)).json()["Customer"][

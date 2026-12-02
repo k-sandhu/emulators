@@ -290,9 +290,9 @@ A `Payment` with `TotalAmt: 0` can allocate one positive `Line.Amount` to exactl
 `Invoice` and one `CreditMemo` in `Line.LinkedTxn`. Both documents must belong to the same
 customer and have enough remaining balance. The allocation reduces both balances and leaves
 cash-basis income unchanged; a separate cash payment recognizes its paid share. Deleting the
-allocation restores balances. An applied credit memo must be unlinked before its financial
-fields can change or it can be deleted. Cash payments use a separate line for each invoice
-and can allocate up to each invoice's outstanding balance.
+allocation restores balances. Unlink an applied credit memo before editing financial fields
+on either linked document or deleting the credit memo. Cash payments use a separate line
+for each invoice and can allocate up to each invoice's outstanding balance.
 
 This is a bounded subset of [Payment linked transactions](https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/Payment).
 Mixed cash and credit on one Payment, refunds, and cash-basis balance sheets are known gaps.
