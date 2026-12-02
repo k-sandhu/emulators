@@ -77,17 +77,109 @@ async def test_zero_cash_credit_allocation_reconciles(qb) -> None:
     assert (await client.get(API + "/creditmemo/" + credit["Id"], headers=headers)).json()["CreditMemo"][
         "Balance"
     ] == 0
+    current = (await client.get(API + "/creditmemo/" + credit["Id"], headers=headers)).json()["CreditMemo"]
+    for params, patch in [
+        ({"operation": "delete"}, {}),
+        ({}, {"sparse": True, "Line": sale(10)["Line"]}),
+        ({}, {"sparse": True, "TxnDate": "2026-10-17"}),
+    ]:
+        result = await client.post(
+            API + "/creditmemo",
+            headers=headers,
+            params=params,
+            json={"Id": credit["Id"], "SyncToken": current["SyncToken"], **patch},
+        )
+        assert result.status_code == 400
+        assert result.json()["Fault"]["Error"][0]["code"] == "6000"
+    unchanged = (await client.get(API + "/creditmemo/" + credit["Id"], headers=headers)).json()["CreditMemo"]
+    assert unchanged["Balance"] == 0 and unchanged["TotalAmt"] == 30
+    assert (await client.get(API + "/customer/" + customer["Id"], headers=headers)).json()["Customer"][
+        "Balance"
+    ] == customer_before
+    assert await income() == before
+    harmless = await client.post(
+        API + "/creditmemo",
+        headers=headers,
+        json={
+            "Id": credit["Id"],
+            "SyncToken": current["SyncToken"],
+            "sparse": True,
+            "PrivateNote": "Reviewed",
+        },
+    )
+    assert harmless.status_code == 200, harmless.text
+    assert harmless.json()["CreditMemo"]["PrivateNote"] == "Reviewed"
     rejected = await client.post(API + "/payment", headers=headers, json=allocation)
     assert rejected.status_code == 400
+    for lines, total_amt in [
+        ([{"Amount": 71, "LinkedTxn": [{"TxnId": invoice["Id"], "TxnType": "Invoice"}]}], 71),
+        (
+            [
+                {"Amount": 40, "LinkedTxn": [{"TxnId": invoice["Id"], "TxnType": "Invoice"}]},
+                {"Amount": 40, "LinkedTxn": [{"TxnId": invoice["Id"], "TxnType": "Invoice"}]},
+            ],
+            80,
+        ),
+        (
+            [
+                {
+                    "Amount": 30,
+                    "LinkedTxn": [
+                        {"TxnId": invoice["Id"], "TxnType": "Invoice"},
+                        {"TxnId": invoice["Id"], "TxnType": "Invoice"},
+                    ],
+                }
+            ],
+            30,
+        ),
+    ]:
+        over = await client.post(
+            API + "/payment",
+            headers=headers,
+            json={"CustomerRef": {"value": customer["Id"]}, "TotalAmt": total_amt, "Line": lines},
+        )
+        assert over.status_code == 400
+        assert over.json()["Fault"]["Error"][0]["code"] == "6000"
+    assert (await client.get(API + "/invoice/" + invoice["Id"], headers=headers)).json()["Invoice"][
+        "Balance"
+    ] == 70
     cash = await post(
         "payment",
         {
             "CustomerRef": {"value": customer["Id"]},
-            "TotalAmt": 70,
+            "TotalAmt": 60,
             "TxnDate": "2026-10-16",
+            "Line": [{"Amount": 60, "LinkedTxn": [{"TxnId": invoice["Id"], "TxnType": "Invoice"}]}],
+        },
+    )
+    rejected_edit = await client.post(
+        API + "/payment",
+        headers=headers,
+        json={
+            "Id": cash["Id"],
+            "SyncToken": cash["SyncToken"],
+            "sparse": True,
+            "TotalAmt": 71,
+            "Line": [{"Amount": 71, "LinkedTxn": [{"TxnId": invoice["Id"], "TxnType": "Invoice"}]}],
+        },
+    )
+    assert rejected_edit.status_code == 400
+    assert (await client.get(API + "/invoice/" + invoice["Id"], headers=headers)).json()["Invoice"][
+        "Balance"
+    ] == 10
+    edited = await client.post(
+        API + "/payment",
+        headers=headers,
+        json={
+            "Id": cash["Id"],
+            "SyncToken": cash["SyncToken"],
+            "sparse": True,
+            "TotalAmt": 70,
             "Line": [{"Amount": 70, "LinkedTxn": [{"TxnId": invoice["Id"], "TxnType": "Invoice"}]}],
         },
     )
+    assert edited.status_code == 200, edited.text
+    cash = edited.json()["Payment"]
     assert round(await income() - before, 2) == 70
     removed_cash = await client.post(
         API + "/payment",
@@ -110,3 +202,5 @@ async def test_zero_cash_credit_allocation_reconciles(qb) -> None:
         "Balance"
     ] == 30
     assert await income() == before
+    unapplied = await post("payment", {"CustomerRef": {"value": customer["Id"]}, "TotalAmt": 5})
+    assert unapplied["UnappliedAmt"] == 5

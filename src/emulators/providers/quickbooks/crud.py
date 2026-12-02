@@ -591,6 +591,24 @@ def update_entity(
         if created:
             record["MetaData"]["CreateTime"] = created
         apply_defaults(ctx, entity, record)
+    if entity == "CreditMemo" and credit_memo_is_applied(ctx, str(record_id)):
+        financial_fields = (
+            "Line",
+            "TxnTaxDetail",
+            "CustomerRef",
+            "TxnDate",
+            "CurrencyRef",
+            "ExchangeRate",
+            "TotalAmt",
+        )
+        if any(record.get(field) != existing.get(field) for field in financial_fields):
+            fail(
+                ctx,
+                400,
+                "Business Validation Error",
+                "An applied credit memo cannot be financially changed.",
+                "6000",
+            )
     check_required(ctx, entity, record)
     check_unique_name(ctx, entity, record, exclude_id=str(record_id))
     validate_business(ctx, entity, record)
@@ -627,6 +645,8 @@ def delete_entity(
     supplied = payload.get("SyncToken")
     if supplied is None or str(supplied) != str(existing.get("SyncToken", "0")):
         fail(ctx, 400, "Stale Object Error", "Stale Object Error : SyncToken does not match.", "5010")
+    if entity == "CreditMemo" and credit_memo_is_applied(ctx, str(record_id)):
+        fail(ctx, 400, "Business Validation Error", "An applied credit memo cannot be deleted.", "6000")
     if entity == "Invoice":
         unlink_invoice(ctx, str(record_id))
     existing["_deleted"] = True
@@ -675,6 +695,17 @@ def void_entity(
     touch(ctx, existing)
     after_change(ctx)
     return existing, [(entity, str(record_id), "Void")]
+
+
+def credit_memo_is_applied(ctx: ProviderContext, record_id: str) -> bool:
+    """Live payment links must not outlive or misstate the credit they consume."""
+    return any(
+        str(link.get("TxnId")) == record_id and link.get("TxnType") == "CreditMemo"
+        for payment in collection(ctx, "Payment")
+        if not payment.get("_deleted") and not payment.get("_voided")
+        for line in payment.get("Line") or []
+        for link in line.get("LinkedTxn") or []
+    )
 
 
 def unlink_invoice(ctx: ProviderContext, record_id: str) -> None:
