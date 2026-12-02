@@ -23,6 +23,7 @@ MODULES = (
     "calendar",  # calendars, events, calendarView, instances, findMeetingTimes
     "contacts",  # contactFolders, contacts
     "subscriptions",  # change notifications (validationToken handshake, clientState)
+    "workbook",  # Excel workbook worksheets and ranges
     "drive",  # OneDrive: drives, driveItems, content, upload sessions, permissions, delta, search
     "sites",  # SharePoint sites, document libraries, lists, list items
     "teams",  # teams, channels, channel messages, chats, members
@@ -46,6 +47,7 @@ class MicrosoftProvider(Provider):
     title = "Microsoft Graph & identity platform"
     hosts = (
         "graph.microsoft.com",
+        "outlook.office.com",
         "login.microsoftonline.com",
         "login.windows.net",
         "*.sharepoint.com",
@@ -59,6 +61,12 @@ class MicrosoftProvider(Provider):
         "tenant": "the world tenant id, 'common', 'organizations' or the verified domain",
         "users": "every employee: <first.last>@halcyonadvisory.example (password not required)",
     }
+
+    def __init__(self) -> None:
+        super().__init__()
+        from emulators.providers.microsoft.directory_support import grant_shared_mailbox
+
+        self.action("grant_shared_mailbox")(grant_shared_mailbox)
 
     def error_body(self, status: int, code: str, message: str) -> Any:
         return common.error_body(code, message)

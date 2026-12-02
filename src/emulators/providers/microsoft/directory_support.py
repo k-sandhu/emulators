@@ -86,14 +86,57 @@ def user(ctx: ProviderContext, identifier: str) -> dict[str, Any]:
     return record
 
 
-def mailbox(request: Request, ctx: ProviderContext, identifier: str) -> dict[str, Any]:
+def mailbox(
+    request: Request, ctx: ProviderContext, identifier: str, *, allow_shared: bool = False
+) -> dict[str, Any]:
     caller = c.principal(request, ctx)
     record = user(ctx, c.me_user_id(caller) if identifier == "me" else identifier)
     if not caller.app_only and record["id"] != caller.user_id:
-        raise c.graph_error(403, "ErrorAccessDenied", "Access is denied. Check credentials and try again.")
+        acl = ctx.store["ms_shared_mailbox_acl"].get(record["id"])
+        delegated = bool(acl and caller.person_id in acl.get("delegates", []))
+        scopes = set(caller.scopes)
+        shared_scope = bool(scopes.intersection({"Mail.Read.Shared", "Mail.ReadWrite.Shared"}))
+        if not allow_shared or not delegated or not shared_scope:
+            raise c.graph_error(
+                403, "ErrorAccessDenied", "Access is denied. Check credentials and try again."
+            )
     if record.get("userType") == "Guest":
         raise c.graph_error(404, "MailboxNotEnabledForRESTAPI", "The mailbox is not enabled for REST API.")
     return record
+
+
+def grant_shared_mailbox(ctx: ProviderContext, payload: dict[str, Any]) -> dict[str, Any]:
+    """Create an explicit deterministic mailbox delegation for read-only tests."""
+    owner = payload.get("mailbox") or payload.get("owner")
+    delegates = payload.get("delegates", [])
+    if (
+        not isinstance(owner, str)
+        or not isinstance(delegates, list)
+        or any(not isinstance(v, str) for v in delegates)
+    ):
+        raise c.graph_error(400, "BadRequest", "mailbox and delegates are required.")
+    owner_world = owner if any(person.id == owner for person in ctx.world.people) else None
+    mailbox_record = user(ctx, c.user_id(ctx.world, owner) if owner_world else owner)
+    delegate_ids = []
+    for value in delegates:
+        if any(person.id == value for person in ctx.world.people):
+            delegate_ids.append(value)
+            continue
+        delegate_record = user(ctx, value)
+        delegate_ids.append(
+            next(
+                person.id
+                for person in ctx.world.people
+                if c.user_id(ctx.world, person.id) == delegate_record["id"]
+            )
+        )
+    record = {
+        "id": mailbox_record["id"],
+        "mailbox": mailbox_record["userPrincipalName"],
+        "delegates": delegate_ids,
+    }
+    ctx.store["ms_shared_mailbox_acl"].put(record)
+    return {"mailbox": mailbox_record["userPrincipalName"], "delegates": delegate_ids}
 
 
 def admin(request: Request, ctx: ProviderContext) -> c.Principal:

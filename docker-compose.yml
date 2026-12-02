@@ -118,6 +118,7 @@
             "oauth.platform.intuit.com",
             "oauth2.googleapis.com",
             "openidconnect.googleapis.com",
+            "outlook.office.com",
             "pay.stripe.com",
             "public.boxcloud.com",
             "pubsub.googleapis.com",

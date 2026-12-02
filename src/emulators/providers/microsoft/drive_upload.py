@@ -19,6 +19,42 @@ from emulators.providers.microsoft import drive_model as dm
 SESSIONS = "ms_drive_upload_sessions"
 
 
+async def replace_content(
+    ctx: ProviderContext,
+    item: dict[str, Any],
+    data: bytes,
+    p: common.Principal,
+    *,
+    mime_type: str | None = None,
+) -> dict[str, Any]:
+    """Replace an existing file while preserving Drive versions and derived metadata."""
+    if "folder" in item:
+        raise common.graph_error(400, "invalidRequest", "Cannot replace a folder's content.")
+    dm.content(ctx, item)
+    ctx.store["ms_drive_versions"].put(
+        {
+            "id": f"{item['id']}:{item['_version']}.0",
+            "item": item["id"],
+            "version": f"{item['_version']}.0",
+            "blob": item["_blob"],
+            "size": item["size"],
+            "lastModifiedDateTime": item["lastModifiedDateTime"],
+            "lastModifiedBy": item["lastModifiedBy"],
+        }
+    )
+    item["_blob"] = ctx.store.blobs.put(data)
+    item["_uploaded"] = True
+    item.pop("_pdf_blob", None)
+    item["file"] = {
+        "mimeType": mime_type or mimetypes.guess_type(item["name"])[0] or "application/octet-stream",
+        "hashes": {},
+    }
+    item["lastModifiedBy"] = common.identity(ctx.world, ctx.world.person(p.person_id or item["_owner"]))
+    dm.content(ctx, item)
+    await dm.changed(ctx, item, "updated", content_changed=True)
+    return item
+
+
 def conflict(
     ctx: ProviderContext, parent: dict[str, Any], name: str, behavior: str
 ) -> tuple[str, dict[str, Any] | None]:
@@ -60,21 +96,9 @@ async def put_content(
         name, existing = conflict(ctx, parent, name, behavior)
     if existing:
         dm.require_item(ctx, drive["id"], existing["id"], p, write=True)
-        if "folder" in existing:
-            raise common.graph_error(400, "invalidRequest", "Cannot replace a folder's content.")
-        dm.content(ctx, existing)
-        ctx.store["ms_drive_versions"].put(
-            {
-                "id": f"{existing['id']}:{existing['_version']}.0",
-                "item": existing["id"],
-                "version": f"{existing['_version']}.0",
-                "blob": existing["_blob"],
-                "size": existing["size"],
-                "lastModifiedDateTime": existing["lastModifiedDateTime"],
-                "lastModifiedBy": existing["lastModifiedBy"],
-            }
-        )
-    item = existing or dm.new_item(
+        item = await replace_content(ctx, existing, data, p)
+        return item, 200
+    item = dm.new_item(
         ctx,
         drive,
         parent,
