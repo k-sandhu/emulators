@@ -1,6 +1,6 @@
 # emulators
 
-**High-fidelity local emulators of the SaaS APIs our products integrate with** — so integration
+**High-fidelity local emulators of 21 enterprise SaaS APIs** — so integration
 tests can run against realistic users, org charts, folder hierarchies, permissions, meetings,
 transcripts, invoices and conversations, with the vendors' exact wire formats, and without a
 single vendor account.
@@ -35,9 +35,9 @@ phone ranges).
 * **Additional official SDK contracts:** Asana's Python SDK and `airtable.js`, using their
   configurable local API endpoints. These optional suites and their test-only installation
   commands are documented in [Asana](docs/providers/asana.md) and [Airtable](docs/providers/airtable.md).
-* **Our products' real call sequences pass:** parlance's Teams/Zoom/Meet recording and transcript
-  imports and storage connectors, lumen-copilot's Google Drive incremental sync,
-  saas_backbone's Twilio SMS and Stripe webhook verification (`tests/e2e/`).
+* **Real end-to-end consumer call sequences pass:** Teams/Zoom/Meet recording and transcript
+  imports, storage connectors, [lumen-copilot](https://github.com/k-sandhu/lumen-copilot)'s
+  Google Drive incremental sync, and Twilio SMS / Stripe webhook verification (`tests/e2e/`).
 * Every provider went through an independent adversarial audit (wire fidelity, permission leaks,
   malformed-input fuzzing) after implementation.
 
