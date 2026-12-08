@@ -28,6 +28,9 @@ MODULES = (
     "sites",  # SharePoint sites, document libraries, lists, list items
     "teams",  # teams, channels, channel messages, chats, members
     "meetings",  # onlineMeetings, transcripts, recordings, attendance reports, callRecords
+    "people",  # People API: the people most relevant to a user
+    "search",  # Microsoft Search: POST /search/query over files, sites, mail, events, people
+    "paths",  # Graph matches path segments without regard to case
 )
 
 

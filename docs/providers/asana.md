@@ -60,6 +60,8 @@ reads, updates, relationship actions, and deletes return 200. Deletes return
 | POST | `/sections/{gid}/addTask` | Project/section placement and task ordering |
 | GET, POST | `/tasks` | Vendor filter rules; workspace inference on creation |
 | GET | `/projects/{gid}/tasks`, `/sections/{gid}/tasks`, `/tags/{gid}/tasks` | Ordered, visible task collections |
+| GET | `/workspaces/{gid}/tasks/search` | Advanced task search: text, people, project/section/tag/team, state and date filters, sorting; one page, no `next_page` |
+| GET | `/workspaces/{gid}/typeahead` | Typeahead over visible tasks, projects, users, tags and teams; `resource_type` or deprecated `type` |
 | GET, PUT, DELETE | `/tasks/{gid}` | Assignees, notes/rich text, completion, due/start dates, milestones and approvals |
 | GET, POST | `/tasks/{gid}/subtasks` | Subtasks inherit parent visibility, with no automatic project membership |
 | POST | `/tasks/{gid}/setParent` | Parent changes with cycle prevention |
@@ -94,6 +96,59 @@ and Unicode validation precedes persistence. Approval tasks start `pending` and
 keep `approval_status`, `completed`, `completed_at`, and `completed_by` consistent.
 Start-date writes and clears require the corresponding due date in the same
 request; project start and due dates cannot be the same day.
+
+### Task search
+
+`GET /workspaces/{gid}/tasks/search` (scope `tasks:read`) returns `{"data": [...]}` with
+compact tasks, shaped by `opt_fields` like the list routes. As in Asana there is no
+`next_page` and `offset` is not used: `limit` is 1 through 100 (default 20) and callers
+page manually by sorting on `created_at` and moving `created_at.before`/`.after`. Only
+tasks the caller could read through `/tasks/{gid}` are returned, and project, section
+and team filters only consider projects the caller can read. The seeded workspace
+behaves as a premium workspace, so the vendor's 402 is never returned.
+
+| Parameter | Behavior |
+| --- | --- |
+| `text` | Case-insensitive; every whitespace-separated term must occur in the name or `notes` |
+| `resource_subtype` | `default_task`, `milestone`, `approval`, `custom` (never matches: no custom types) |
+| `assignee.any`, `assignee.not` | Comma-separated `me`, email or user gid; `assignee.any=null` selects unassigned tasks |
+| `followers.any`/`.not`, `created_by.any`/`.not` | Same user identifiers |
+| `commented_on_by.not`, `liked_by.not` | Excludes tasks with a comment (or like) by those users |
+| `projects.any`/`.not`/`.all` | Project gids; subtasks inherit the projects of their ancestors |
+| `sections.any`/`.not`/`.all`, `tags.any`/`.not`/`.all` | Direct section memberships and tags |
+| `teams.any` | Tasks in a readable project of those teams |
+| `completed`, `is_subtask`, `has_attachment` | Booleans (`true`/`false`, case-insensitive as sent by the Python SDK) |
+| `is_blocked`, `is_blocking` | Has an incomplete dependency; incomplete with at least one dependent |
+| `due_on`, `start_on`, `created_on`, `completed_on`, `modified_on` | Exact UTC day, or `null` for tasks without that date |
+| `<field>_on.before`, `<field>_on.after` | Strictly before/after the day, for the five fields above |
+| `due_at`, `created_at`, `completed_at`, `modified_at` + `.before`/`.after` | Strict ISO 8601 instant bounds |
+| `sort_by` | `due_date`, `created_at`, `completed_at`, `likes`, `modified_at` (default), `relevance` |
+| `sort_ascending` | Default `false`; tasks without the sort value come last in both directions |
+
+Unknown user, project, section, tag or team identifiers, malformed dates and booleans,
+and out-of-range `limit`/`sort_by`/`resource_subtype` values return 400 with the `errors`
+envelope; naming an existing project, section or team the caller cannot read returns
+403. `portfolios.any`, `custom_fields.{gid}.*` and `custom_types.{gid}.*` always return
+400 because no portfolio, custom field or custom type gid can exist. Other unknown
+query parameters are ignored.
+
+### Typeahead
+
+`GET /workspaces/{gid}/typeahead` (scope `workspaces.typeahead:read`) requires
+`resource_type` (`actor`, `agent`, `custom_field`, `goal`, `project`,
+`project_template`, `portfolio`, `tag`, `task`, `team`, `user`) or the deprecated
+`type` alias (`custom_field`, `portfolio`, `project`, `tag`, `task`, `user`);
+`resource_type` wins when both are sent and omitting both is a 400. `count` is 1
+through 100 (default 20) and the response is a single `{"data": [...]}` page of compact
+records, shaped by `opt_fields`. `query` matches names case-insensitively (users also
+by email): every query term must occur, whole-name prefix matches rank first, then
+word-prefix matches, then other substring matches. Within a rank, and for an empty or
+omitted `query`, each type keeps its default order: users by how often they share the
+caller's projects and tasks (then by name), projects with the caller's memberships
+first then most recently modified, tasks the caller follows first then most recently
+modified, tags and teams by name. `actor` returns users. Private projects, secret teams
+and unshared tasks are only offered to callers who can read them. `agent`,
+`custom_field`, `goal`, `portfolio` and `project_template` return an empty list.
 
 ## Seeded world
 
@@ -141,6 +196,10 @@ interceptor does not rewrite. Its tests use the SDK's supported
 real HTTP against the gateway. They cover automatic pagination, exact projections,
 task/project/subtask/dependency/approval lifecycle, comments, multipart upload and
 binary download, and vendor-shaped auth/ACL/validation errors. No SDK code is patched.
+`TasksApi.search_tasks_for_workspace` and `TypeaheadApi.typeahead_for_workspace` are
+covered too (verified with SDK 5.5.1): the SDK sends its page size as `limit`, Python
+booleans as `True`/`False`, and stops after the single page because the response has
+no `next_page`.
 
 ```powershell
 uv run --frozen pytest tests/providers/asana -m 'not e2e' -q
@@ -150,9 +209,23 @@ uv run --frozen --with asana pytest tests/sdk/test_asana_sdk.py -q
 
 ## Known gaps
 
-- Portfolios, goals, custom fields/types, time tracking, rules, templates, task search,
+- Portfolios, goals, custom fields/types, time tracking, rules, templates,
   jobs, batch requests, SCIM, guest invitation, and external URL attachments are not
   implemented. Unsupported task/project write fields are rejected.
+- Task search is immediately consistent (no 10-60 second indexing delay) and every
+  workspace is treated as premium (no 402). `text` is plain substring matching without
+  stemming or fuzzy ranking, and `sort_by=relevance` only ranks name matches above
+  description-only matches. `assigned_by.any`/`.not` validate their users but do not
+  filter, because tasks do not record who assigned them. `liked_by.not` and
+  `sort_by=likes` read the `likes`/`num_likes` fields, which the emulator never
+  populates. Custom-field, custom-type and portfolio filters are rejected with 400.
+  `*_on` days are derived in UTC rather than the caller's time zone, `due_at.*` only
+  matches tasks that have a `due_at`, and the reference does not say whether
+  `.before`/`.after` are inclusive (they are exclusive here), what the default `limit`
+  is (20 here), or how unknown query parameters are treated (ignored here).
+- Typeahead ordering approximates Asana's undocumented relevance model with the
+  deterministic rules above; visit history and favourites are not modeled. Agents,
+  custom fields, goals, portfolios and project templates always return no results.
 - Project roles are simplified to owner/admin and editor membership. The full
   enterprise viewer/commenter restrictions, administrative policies, and
   field-specific OAuth scopes are not modeled. There is one organization workspace.
@@ -179,6 +252,8 @@ uv run --frozen --with asana pytest tests/sdk/test_asana_sdk.py -q
 - [Input/output options](https://developers.asana.com/docs/inputoutput-options),
   [pagination](https://developers.asana.com/docs/pagination), and
   [OAuth](https://developers.asana.com/docs/oauth).
+- [Task search](https://developers.asana.com/reference/searchtasksforworkspace) and
+  [typeahead](https://developers.asana.com/reference/typeaheadforworkspace).
 - [Task listing](https://developers.asana.com/reference/gettasks),
   [task creation](https://developers.asana.com/reference/createtask),
   [dependency creation](https://developers.asana.com/reference/adddependenciesfortask), and
