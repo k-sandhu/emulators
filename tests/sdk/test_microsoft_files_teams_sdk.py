@@ -140,3 +140,23 @@ def test_msal_teams_archiver_reply_delta_and_hosted_image(emulator_intercept: An
     assert downloaded.content == image
     changed = requests.get(delta["@odata.deltaLink"], headers=auth, timeout=10).json()
     assert {m["id"] for m in changed["value"]} == {parent.json()["id"], reply.json()["id"]}
+
+
+def test_msal_token_search_people_and_followed_sites(emulator_intercept: Any) -> None:
+    auth = delegated("maya.chen@halcyonadvisory.example")
+    query = {"entityTypes": ["driveItem"], "query": {"queryString": "Q3 management report"}, "size": 5}
+    found = requests.post(BASE + "/search/query", headers=auth, json={"requests": [query]}, timeout=10)
+    assert found.status_code == 200, found.text
+    hit = found.json()["value"][0]["hitsContainers"][0]["hits"][0]
+    assert hit["resource"]["name"] == "Q3 2026 Management Report.pdf"
+    parent = hit["resource"]["parentReference"]
+    item = requests.get(BASE + f"/drives/{parent['driveId']}/items/{hit['hitId']}", headers=auth, timeout=10)
+    assert item.status_code == 200 and item.json()["id"] == hit["hitId"]
+    people = requests.get(BASE + "/me/people", headers=auth, params={"$search": '"Samuel Osei"'}, timeout=10)
+    assert [person["displayName"] for person in people.json()["value"]] == ["Samuel Osei"]
+    sites = requests.get(BASE + "/me/followedSites", headers=auth, timeout=10)
+    assert "Client Engagements" in {site["displayName"] for site in sites.json()["value"]}
+    lower = requests.get(
+        BASE + "/me/mailfolders/inbox/messages", headers=auth, params={"$top": 1}, timeout=10
+    )
+    assert lower.status_code == 200 and len(lower.json()["value"]) == 1

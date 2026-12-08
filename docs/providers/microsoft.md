@@ -216,6 +216,39 @@ Meeting-time suggestions normalize both ends to Graph's seven-digit `dateTimeTim
 form. Free/busy codes are `0` free/workingElsewhere, `1` tentative, `2` busy and `3` oof;
 unknown mailboxes report `ErrorMailRecipientNotFound`.
 
+## Search, people and followed sites
+
+| Method | Graph path | Notes |
+| --- | --- | --- |
+| POST | `/search/query` | Microsoft Search. `requests[]` of `entityTypes`, `query.queryString`, `from`, `size`; one `searchResponse` per request |
+| GET | `/me/people`, `/users/{id}/people` | People API, ordered by relevance; `$search`, `$filter`, `$select`, `$orderby`, `$top`, `$skip`; default page 10 |
+| GET | `/me/followedSites`, `/users/{id}/followedSites` | Team sites the user is a member of |
+| GET | `/sites?search={keyword}` | Keyword over display name, URL name and description; `search=*` lists every site |
+| GET | `/me/drive/search(q='text')` | The documented short form of `/me/drive/root/search(q='text')` |
+
+`POST /search/query` searches `driveItem` and `listItem` (files in the caller's OneDrive and in
+every SharePoint library they can read), `site`, `drive`, `message` and `event` (the caller's own
+mailbox and calendar) and `person` (the directory). Results are trimmed with the same access rules
+as the resource routes, so every hit opens with the ids it carries (`hitId`,
+`resource.parentReference.driveId`). `message`, `event` and `person` must be requested alone, as
+in Graph; file types combine. Application-only callers must send `region` and cannot search
+mailboxes. `size` defaults to 25 (at most 25 for `message` and `event`, 1000 for files).
+
+The query string is KQL: words match whole words in a file's name, title, description and text
+(document paragraphs and spreadsheet cells), a trailing `*` makes a prefix, quotes make a phrase,
+and `AND`, `OR`, `NOT` and `-term` combine them. Property restrictions: `filetype`/`fileextension`,
+`filename`, `title`, `path`/`site` (URL prefix), `author`, `modifiedby`, and for mail `subject`,
+`from`, `to`, `participants`, `hasattachment`, `isread`. Hits are ordered by relevance (name
+matches first), then newest first; `summary` marks matched words with `<c0>` and truncation with
+`<ddd/>`.
+
+`/me/people` ranks people by the mail the user has exchanged with them, then by a shared
+department; `scoredEmailAddresses[].relevanceScore` carries that score.
+
+Graph matches the names in a URL path without regard to case, and so does the emulator:
+`/v1.0/me/calendarview` and `/v1.0/Me/MailFolders` reach the documented routes. Identifiers and
+anything after a path-addressing colon keep their case.
+
 ## Seeded data
 
 For seed `emulators`, anchor `2026-10-16`:
@@ -285,6 +318,21 @@ transcript traversal is covered by `tests/e2e/test_cross_system.py`.
 
 ## Known gaps
 
+- Microsoft Search: `chatMessage`, `list`, `externalItem`, `bookmark`, `acronym` and `qna` are
+  accepted and return no hits. `fields`, `sortProperties`, `aggregations`, `aggregationFilters`,
+  `queryAlterationOptions`, `resultTemplateOptions`, `collapseProperties` and `trimDuplicates` are
+  ignored; KQL range restrictions (`lastmodifiedtime>=...`, `size>...`), `NEAR`, `XRANK` and
+  synonyms are not applied, and stemming is limited to plural forms. Ranking is a simple
+  name-then-text score, not the production ranker. Only the caller's own mailbox and calendar are
+  searched, never shared or delegated ones.
+- People API: relevance comes from seeded mail and department only (no meetings, chats or
+  document collaboration), external correspondents are not returned as implicit contacts, and
+  topic search (`$search="topic:..."`) is not modeled. `POST .../followedSites/add` and `/remove`
+  are absent; followed sites are the team sites the user belongs to.
+- Path names inside the drive, site, team and meeting sub-routes are matched without regard to
+  case only for the names the emulator serves; a list addressed by a title that happens to equal
+  one of those names is normalised to its spelling. Microsoft To Do (`/me/todo`) and Planner
+  (`/me/planner`) are not emulated.
 - Client registration/consent, Conditional Access, MFA, federation, external guest login,
   and full permission-scope consent enforcement are not modeled. Access checks enforce
   tenant admin, group ownership, mailbox identity and file/conversation visibility.

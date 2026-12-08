@@ -7,6 +7,7 @@ import math
 import re
 from datetime import timedelta
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse, Response
@@ -508,6 +509,14 @@ def validate_fields(ctx: ProviderContext, listing: dict[str, Any], fields: Any) 
                 ) from None
 
 
+def _without(request: Request, name: str) -> Request:
+    """The same request with one query parameter removed."""
+    scope = dict(request.scope)
+    kept = [(key, value) for key, value in request.query_params.multi_items() if key != name]
+    scope["query_string"] = urlencode(kept).encode()
+    return Request(scope)
+
+
 def register(app: FastAPI, ctx: ProviderContext) -> None:
     def router() -> APIRouter:
         routes = APIRouter()
@@ -521,14 +530,41 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
         @routes.get("/sites")
         async def sites(request: Request) -> dict[str, Any]:
             p = common.principal(request, ctx)
-            search = request.query_params.get("search", "*").casefold()
+            search = request.query_params.get("search", "*").strip().strip('"').casefold() or "*"
             records = [
                 s
                 for s in ctx.store[SITES]
                 if visible(ctx, s, p)
-                and (search == "*" or search in (s["displayName"] + " " + s["name"]).casefold())
+                and (
+                    search == "*"
+                    or search in f"{s['displayName']} {s['name']} {s.get('description') or ''}".casefold()
+                )
             ]
-            return dm.collection(request, records, context="Collection(site)")
+            # `search` is this route's own keyword parameter, not OData `$search`: the keyword has
+            # been applied above, so it must not be applied again as a display-name search.
+            return dm.collection(_without(request, "search"), records, context="Collection(site)")
+
+        async def followed(request: Request, identifier: str = "me") -> dict[str, Any]:
+            p = common.principal(request, ctx)
+            if identifier != "me" and not p.app_only and identifier != p.user_id:
+                raise common.access_denied()
+            if identifier == "me":
+                common.me_user_id(p)
+                reader = p
+            else:
+                reader = common.Principal(
+                    identifier, dm.person_id(ctx, identifier), False, p.client_id, p.scopes
+                )
+            records = [
+                s
+                for s in ctx.store[SITES]
+                if s["_space"]
+                and dm.role_for(ctx, dm.root_item(ctx, dm.drive_for_site(ctx, s["id"])), reader)
+            ]
+            return dm.collection(request, records, context="sites")
+
+        routes.add_api_route("/me/followedSites", followed, methods=["GET"])
+        routes.add_api_route("/users/{identifier}/followedSites", followed, methods=["GET"])
 
         @routes.api_route("/sites/{tail:path}", methods=dm.METHODS)
         async def site_route(request: Request, tail: str) -> Any:
