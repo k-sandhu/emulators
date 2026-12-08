@@ -15,6 +15,7 @@ from emulators.providers.asana import common as c
 
 SCOPES = {
     "default",
+    "workspaces.typeahead:read",
     *[
         f"{resource}:{operation}"
         for resource in (

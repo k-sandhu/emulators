@@ -203,12 +203,13 @@ def boolean(value: Any, name: str) -> bool:
 
 
 def query_bool(request: Request, name: str, default: bool | None = None) -> bool | None:
+    """Read a boolean query flag; the official Python SDK serialises booleans as ``True``/``False``."""
     value = request.query_params.get(name)
     if value is None:
         return default
-    if value not in ("true", "false"):
+    if value.lower() not in ("true", "false"):
         invalid(f"{name}: must be true or false")
-    return value == "true"
+    return value.lower() == "true"
 
 
 def ids(value: Any, name: str) -> list[str]:
