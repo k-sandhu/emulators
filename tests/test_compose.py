@@ -118,3 +118,24 @@ def test_package_locks_pin_upstream_and_dependencies() -> None:
         assert package["version"] == pin["version"]
         assert package["integrity"].startswith("sha512-")
         assert all(p.get("integrity") for key, p in lock["packages"].items() if key)
+
+
+def test_default_compose_and_release_check() -> None:
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/gen_compose.py"), "--check"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+    rel = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/release.py"), "check", f"v{generator._project_version()}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert rel.returncode == 0, rel.stderr
+    assert f"version={generator._project_version()}" in rel.stdout

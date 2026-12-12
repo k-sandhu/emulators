@@ -2,10 +2,7 @@
   "name": "emulators",
   "services": {
     "emulators": {
-      "build": {
-        "context": "."
-      },
-      "image": "emulators:local",
+      "image": "${EMULATORS_IMAGE:-ghcr.io/k-sandhu/emulators:v0.1.0}",
       "command": [
         "serve",
         "--no-provider-ports"
