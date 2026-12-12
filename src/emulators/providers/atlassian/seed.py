@@ -430,6 +430,16 @@ def jira_user(ctx: ProviderContext, user_id: str | None) -> Record | None:
 
 
 def seed_jira(ctx: ProviderContext) -> None:
+    role_groups = {
+        "OPS": {"Developers": ["g-all"], "Users": ["g-all"]},
+        "ENG": {
+            "Administrators": ["g-partners"],
+            "Developers": ["g-partners", "g-audit", "g-tax", "g-advisory"],
+            "Users": ["g-partners", "g-audit", "g-tax", "g-advisory", "g-finance"],
+        },
+    }
+    permission_scheme_ids = {"OPS": 10000, "ENG": 10001}
+    security_scheme_ids = {"ENG": "10000", "OPS": "10001"}
     for key, name in (("OPS", "Internal Operations"), ("ENG", "Client Engagements")):
         roles = (
             {p.id: "editor" for p in ctx.world.active_employees}
@@ -448,8 +458,18 @@ def seed_jira(ctx: ProviderContext) -> None:
                 "style": "classic",
                 "isPrivate": False,
                 "_roles": roles,
+                "_role_groups": role_groups[key],
+                "_permission_scheme_id": permission_scheme_ids[key],
+                "_security_scheme_id": security_scheme_ids[key],
             }
         )
+
+    eng_project = ctx.store["projects"].first(key="ENG")
+    ops_project = ctx.store["projects"].first(key="OPS")
+    partners_group = ctx.store["groups"].first(_world_id="g-partners")
+    partner_ids = set(partners_group["_members"]) if partners_group else set()
+    eng_levels: list[Record] = []
+    eng_members: list[Record] = []
 
     def add(
         project: str,
@@ -466,6 +486,7 @@ def seed_jira(ctx: ProviderContext) -> None:
         due: str | None = None,
         priority: str = "Medium",
         readers: list[str] | None = None,
+        security_level: Record | None = None,
     ) -> Record:
         count = ctx.store.meta.get("jira:" + project, 0) + 1
         ctx.store.meta["jira:" + project] = count
@@ -497,6 +518,8 @@ def seed_jira(ctx: ProviderContext) -> None:
                     "issuetype": parent["fields"]["issuetype"],
                 },
             }
+        if security_level:
+            fields["security"] = copy.deepcopy(security_level)
         issue = {"id": numeric_id("issue", key), "key": key, "fields": fields, "_read": readers}
         ctx.store["issues"].put(issue)
         return issue
@@ -506,6 +529,7 @@ def seed_jira(ctx: ProviderContext) -> None:
         status = (
             "Done" if eng.status == "Completed" else "In Progress" if eng.status == "In Progress" else "To Do"
         )
+        client_name = ctx.world.client(eng.client_id).name
         epic = add(
             "ENG",
             eng.name,
@@ -521,10 +545,52 @@ def seed_jira(ctx: ProviderContext) -> None:
         readers = sorted(
             {eng.lead_id, *eng.team_ids, *(p.id for p in ctx.world.active_employees if p.is_partner)}
         )
+        level: Record = {
+            "id": numeric_id("security-level", eng.id),
+            "name": f"Engagement Team — {client_name} ({eng.id})",
+            "description": f"Restricted to partners and the {eng.name} engagement team.",
+        }
+        eng_levels.append(level)
+        if partners_group:
+            eng_members.append(
+                {
+                    "id": numeric_id("security-member", level["id"], "group", partners_group["id"]),
+                    "issueSecurityLevelId": level["id"],
+                    "holder": {
+                        "type": "group",
+                        "parameter": partners_group["name"],
+                        "value": partners_group["id"],
+                    },
+                }
+            )
+        eng_members.append(
+            {
+                "id": numeric_id("security-member", level["id"], "projectRole", "10002"),
+                "issueSecurityLevelId": level["id"],
+                "holder": {
+                    "type": "projectRole",
+                    "parameter": "10002",
+                    "value": "10002",
+                },
+            }
+        )
+        for pid in sorted({eng.lead_id, *eng.team_ids} - partner_ids):
+            uid = account_id(pid)
+            eng_members.append(
+                {
+                    "id": numeric_id("security-member", level["id"], "user", pid),
+                    "issueSecurityLevelId": level["id"],
+                    "holder": {
+                        "type": "user",
+                        "parameter": uid,
+                        "value": uid,
+                    },
+                }
+            )
         for index, task in enumerate(("PBC request list", "Fieldwork review")):
             add(
                 "ENG",
-                f"{task} — {ctx.world.client(eng.client_id).name}",
+                f"{task} — {client_name}",
                 [eng.name, task],
                 eng.team_ids[index % len(eng.team_ids)] if eng.team_ids else eng.lead_id,
                 eng.lead_id,
@@ -534,7 +600,30 @@ def seed_jira(ctx: ProviderContext) -> None:
                 labels=["pbc" if index == 0 else "fieldwork"],
                 due=eng.end.isoformat(),
                 readers=readers if index == 1 else None,
+                security_level=level if index == 1 else None,
             )
+    ctx.store["security_schemes"].put(
+        {
+            "id": "10000",
+            "name": "Client Engagements Issue Security Scheme",
+            "description": "Restricts confidential fieldwork issues to the engagement team and partners.",
+            "defaultSecurityLevelId": None,
+            "levels": eng_levels,
+            "_project_id": eng_project["id"],
+            "_members": eng_members,
+        }
+    )
+    ctx.store["security_schemes"].put(
+        {
+            "id": "10001",
+            "name": "Internal Operations Issue Security Scheme",
+            "description": "Default issue security scheme for Internal Operations.",
+            "defaultSecurityLevelId": None,
+            "levels": [],
+            "_project_id": ops_project["id"],
+            "_members": [],
+        }
+    )
     for doc in [d for d in ctx.world.documents if d.space_id == "it"][:5]:
         add(
             "OPS",

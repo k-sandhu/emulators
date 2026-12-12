@@ -20,6 +20,7 @@ import pkgutil
 import threading
 from collections.abc import Iterable
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -31,9 +32,18 @@ from starlette.routing import Mount, Route
 from emulators.core.app import build_provider_app
 from emulators.core.auth import TokenService
 from emulators.core.clock import Clock, parse_instant
+from emulators.core.data_loader import (
+    BUILTIN_DATA_PACKS,
+    SeedMode,
+    apply_data_pack,
+    export_provider_data,
+    load_data_file,
+    trim_minimal_store,
+)
 from emulators.core.data_plugins import load_world, selected_plugin
 from emulators.core.ids import IdFactory
 from emulators.core.middleware import FaultInjector, RequestJournal
+from emulators.core.profiles import PROFILES, expand_provider_selection
 from emulators.core.provider import Provider, ProviderContext, env_settings
 from emulators.core.store import BlobStore, Store
 from emulators.core.webhooks import WebhookDispatcher
@@ -68,7 +78,11 @@ class EmulatorHub:
         self,
         providers: Iterable[str] | None = None,
         *,
+        profiles: Iterable[str] | None = None,
         seed: str | None = None,
+        seed_mode: SeedMode | None = None,
+        data_files: Iterable[str | Path] = (),
+        data_packs: Iterable[str] = (),
         anchor: str | None = None,
         data_plugin: str | None = None,
         clock: Clock | None = None,
@@ -79,6 +93,12 @@ class EmulatorHub:
         extra_providers: Iterable[Provider] = (),
     ) -> None:
         self.seed = seed or os.environ.get("EMULATORS_SEED", DEFAULT_SEED)
+        raw_mode = (seed_mode or os.environ.get("EMULATORS_SEED_MODE", "full")).strip().lower()
+        if raw_mode not in ("full", "minimal", "empty"):
+            raise ValueError(f"unknown seed_mode {raw_mode!r}; expected 'full', 'minimal', or 'empty'")
+        self.seed_mode: SeedMode = raw_mode  # type: ignore[assignment]
+        self._data_files = [Path(p) for p in [*data_files, *(_env_list("EMULATORS_DATA_FILES") or [])]]
+        self._data_packs = list(dict.fromkeys([*data_packs, *(_env_list("EMULATORS_DATA_PACKS") or [])]))
         self.data_plugin = selected_plugin(data_plugin)
         self.clock = clock or Clock(
             parse_instant(os.environ["EMULATORS_CLOCK"]) if os.environ.get("EMULATORS_CLOCK") else None
@@ -95,7 +115,9 @@ class EmulatorHub:
         self._settings: dict[str, dict[str, str]] = {}
         self._lock = threading.RLock()
 
-        wanted = list(providers) if providers is not None else _env_list("EMULATORS_PROVIDERS")
+        raw_providers = list(providers) if providers is not None else _env_list("EMULATORS_PROVIDERS")
+        raw_profiles = list(profiles) if profiles is not None else _env_list("EMULATORS_PROFILES")
+        wanted = expand_provider_selection(raw_providers, profiles=raw_profiles)
         extras = {extra.name: extra for extra in extra_providers}
         available = discover_providers([w for w in wanted if w not in extras] if wanted else None)
         available.update(extras)
@@ -143,13 +165,25 @@ class EmulatorHub:
             self._settings[name] = dict(merged)
             self._seed(name)
             self.apps[name] = build_provider_app(ctx)
+        for pack_name in self._data_packs:
+            if pack_name not in BUILTIN_DATA_PACKS:
+                raise ValueError(f"unknown data pack {pack_name!r}; available: {sorted(BUILTIN_DATA_PACKS)}")
+            apply_data_pack(self, BUILTIN_DATA_PACKS[pack_name], replace=False)
+        for data_file in self._data_files:
+            load_data_file(self, data_file, replace=False)
+        if self._data_packs or self._data_files:
+            for name in self.contexts:
+                self._seeded[name] = self.contexts[name].store.snapshot()
         self._gateway: Starlette | None = None
 
     # -- state -----------------------------------------------------------------------
     def _seed(self, name: str) -> None:
         ctx = self.contexts[name]
         ctx.store.clear()
-        ctx.provider.seed(ctx)
+        if self.seed_mode != "empty":
+            ctx.provider.seed(ctx)
+            if self.seed_mode == "minimal":
+                trim_minimal_store(ctx)
         self._seeded[name] = ctx.store.snapshot()
 
     def reset(self, name: str | None = None) -> None:
@@ -233,6 +267,67 @@ class EmulatorHub:
 
             return HTMLResponse(files("emulators.core").joinpath("console.html").read_text(encoding="utf-8"))
 
+        async def mcp_catalog(request: Request) -> JSONResponse:
+            from emulators.mcp.registry import list_mcp_catalog
+
+            base = str(request.base_url).rstrip("/")
+            items = [
+                {
+                    **item,
+                    "transports": ["streamable_http", "sse", "stdio"],
+                    "httpEndpoint": f"{base}/{item['provider']}/_emulator/mcp",
+                    "mcpHost": f"mcp.{item['provider']}.emulators.local",
+                }
+                for item in list_mcp_catalog()
+            ]
+            return JSONResponse(
+                {
+                    "count": len(items),
+                    "official_matched": sum(1 for i in items if i["matchesOfficial"]),
+                    "custom_full": sum(1 for i in items if not i["matchesOfficial"]),
+                    "servers": items,
+                }
+            )
+
+        async def profiles_view(request: Request) -> JSONResponse:
+            return JSONResponse({"profiles": {k: list(v) for k, v in sorted(PROFILES.items())}})
+
+        async def data_packs_view(request: Request) -> JSONResponse:
+            return JSONResponse(
+                {
+                    "seed_mode": hub.seed_mode,
+                    "packs": {k: v["description"] for k, v in sorted(BUILTIN_DATA_PACKS.items())},
+                }
+            )
+
+        async def seed_import_all(request: Request) -> JSONResponse:
+            payload = await request.json()
+            replace = request.query_params.get("replace", "").lower() in ("1", "true", "yes")
+            try:
+                summary = apply_data_pack(hub, payload, replace=replace)
+            except ValueError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
+            return JSONResponse({"status": "imported", "providers": summary})
+
+        async def seed_export_all(request: Request) -> JSONResponse:
+            include_internal = request.query_params.get("include_internal", "").lower() in (
+                "1",
+                "true",
+                "yes",
+            )
+            return JSONResponse(
+                {
+                    "schema_version": 1,
+                    "seed": hub.seed,
+                    "seed_mode": hub.seed_mode,
+                    "anchor": hub.world.anchor.isoformat(),
+                    "providers": {
+                        name: export_provider_data(ctx, include_internal=include_internal)
+                        for name, ctx in hub.contexts.items()
+                    },
+                }
+            )
+
         routes: list[Any] = [
             Route("/", index),
             Route("/_emulator", index),
@@ -240,6 +335,11 @@ class EmulatorHub:
             Route("/_emulator/reset", reset_all, methods=["POST"]),
             Route("/_emulator/clock", clock, methods=["GET", "POST"]),
             Route("/_emulator/ui", console),
+            Route("/_emulator/mcp", mcp_catalog),
+            Route("/_emulator/profiles", profiles_view),
+            Route("/_emulator/data-packs", data_packs_view),
+            Route("/_emulator/seed/import", seed_import_all, methods=["POST"]),
+            Route("/_emulator/seed/export", seed_export_all),
         ]
         routes += [Mount(f"/{name}", app=app) for name, app in self.apps.items()]
         prefix_app = Starlette(routes=routes)
@@ -253,6 +353,18 @@ class EmulatorHub:
                         break
                     if key == b"host":
                         host = value.decode("latin-1")
+                bare_host = host.lower().split(":")[0] if host else ""
+                # Remote HTTPS MCP hostname routing: mcp.<provider>.emulators.local/mcp or /
+                if bare_host.startswith("mcp.") and bare_host.endswith(".emulators.local"):
+                    prov = bare_host[4 : -len(".emulators.local")]
+                    if prov in hub.apps:
+                        path = scope.get("path", "/")
+                        if path in ("", "/", "/mcp", "/sse", "/messages"):
+                            rewritten = {**scope, "path": "/_emulator/mcp", "raw_path": b"/_emulator/mcp"}
+                            await hub.apps[prov](rewritten, receive, send)
+                            return
+                        await hub.apps[prov](scope, receive, send)
+                        return
                 name = hub.provider_for_host(host) if host else None
                 if name is not None:
                     await hub.apps[name](scope, receive, send)

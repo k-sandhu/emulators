@@ -5,9 +5,10 @@ from __future__ import annotations
 import copy
 import html
 import re
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Request
+from fastapi.responses import Response
 
 from emulators.core.auth import Grant
 from emulators.core.provider import ProviderContext
@@ -27,12 +28,13 @@ from .common import (
     local_path,
     person_record,
     principal,
+    query_values,
     site_url,
     space_role,
 )
 from .query import QueryError, parse_query
 from .seed import account_id
-from .shapes import attachment_shape, body_shape, plain_text
+from .shapes import attachment_bytes, attachment_shape, body_shape, plain_text
 
 
 def user_shape(request: Request, ctx: ProviderContext, user: Record) -> Record:
@@ -82,20 +84,42 @@ def v1_version(request: Request, ctx: ProviderContext, version: Record) -> Recor
     }
 
 
+def group_shape(request: Request, group: Record) -> Record:
+    return {
+        "type": "group",
+        "name": group["name"],
+        "id": group["id"],
+        "_links": {"self": api_url(request, "/wiki/rest/api/group/by-id?id=" + group["id"])},
+    }
+
+
 def restrictions(request: Request, ctx: ProviderContext, page: Record) -> Record:
     result: Record = {}
-    for operation, field in (("read", "_read"), ("update", "_update")):
+    for operation, field, group_field in (
+        ("read", "_read", "_read_groups"),
+        ("update", "_update", "_update_groups"),
+    ):
         allowed = page.get(field) or []
         users = [
             user_shape(request, ctx, user)
             for pid in allowed
             if (user := ctx.store["users"].get(account_id(pid)))
         ]
+        allowed_groups = page.get(group_field) or []
+        groups = [
+            group_shape(request, group)
+            for gid in allowed_groups
+            if (
+                group := ctx.store["groups"].get(gid)
+                or ctx.store["groups"].first(_world_id=gid)
+                or ctx.store["groups"].first(name=gid)
+            )
+        ]
         result[operation] = {
             "operation": operation,
             "restrictions": {
                 "user": {"results": users, "start": 0, "limit": 100, "size": len(users)},
-                "group": {"results": [], "start": 0, "limit": 100, "size": 0},
+                "group": {"results": groups, "start": 0, "limit": 100, "size": len(groups)},
                 "_expandable": {"user": "", "group": ""},
             },
             "_expandable": {"content": "/rest/api/content/" + page["id"]},
@@ -138,7 +162,7 @@ def v1_content(
     }
     if shallow:
         return result
-    expansions = expand.split(",")
+    expansions = [e.strip() for e in expand.split(",") if e.strip()]
 
     def has(name: str) -> bool:
         return any(e == name or e.startswith(name + ".") for e in expansions)
@@ -171,6 +195,67 @@ def v1_content(
         result["metadata"] = {
             "labels": {"results": page["_labels"], "start": 0, "limit": 200, "size": len(page["_labels"])}
         }
+    for key in list(result["_expandable"]):
+        if key in result:
+            del result["_expandable"][key]
+    return result
+
+
+def v1_comment(
+    request: Request,
+    ctx: ProviderContext,
+    page: Record,
+    comment: Record,
+    grant: Grant,
+    expand: str = "",
+) -> Record:
+    space = ctx.store["spaces"].get(page["spaceId"])
+    result: Record = {
+        "id": comment["id"],
+        "type": "comment",
+        "status": comment["status"],
+        "title": comment["title"],
+        "extensions": {"location": comment.get("_location", "footer")},
+        "_links": {
+            "webui": f"/pages/viewpage.action?pageId={page['id']}#comment-{comment['id']}",
+            "self": api_url(request, "/wiki/rest/api/content/" + comment["id"]),
+        },
+        "_expandable": {
+            "body": "",
+            "version": "",
+            "history": "/rest/api/content/" + comment["id"] + "/history",
+            "space": "/rest/api/space/" + space["key"],
+            "container": "/rest/api/content/" + page["id"],
+        },
+    }
+    expansions = [e.strip() for e in expand.split(",") if e.strip()]
+
+    def has(name: str) -> bool:
+        return any(e == name or e.startswith(name + ".") for e in expansions)
+
+    if has("body"):
+        result["body"] = {}
+        for representation in ("storage", "view", "atlas_doc_format"):
+            if has("body." + representation):
+                result["body"].update(body_shape(request, comment, representation))
+    if has("version"):
+        result["version"] = v1_version(request, ctx, comment["version"])
+    if has("history"):
+        author = ctx.store["users"].get(comment["version"]["authorId"])
+        result["history"] = {
+            "latest": True,
+            "createdDate": comment.get("createdAt", comment["version"]["createdAt"]),
+            "createdBy": (
+                user_shape(request, ctx, author)
+                if author
+                else {"accountId": comment["version"]["authorId"], "type": "known"}
+            ),
+            "lastUpdated": v1_version(request, ctx, comment["version"]),
+        }
+    if has("space"):
+        result["space"] = v1_space(request, ctx, space)
+    if has("container"):
+        result["container"] = v1_content(request, ctx, page, grant, shallow=True)
     for key in list(result["_expandable"]):
         if key in result:
             del result["_expandable"][key]
@@ -372,6 +457,56 @@ def build_v1(ctx: ProviderContext) -> APIRouter:
             fail(request, 400, "Invalid restriction operation.")
         return restrictions(request, ctx, page)[operation]
 
+    @router.get("/content/{page_id}/descendant/page")
+    async def descendant_pages(request: Request, page_id: str) -> Record:
+        grant = confluence_auth(request, ctx, "descendant")
+        get_page(request, ctx, grant, page_id)
+        depth = request.query_params.get("depth", "all")
+        if depth not in ("all", "root"):
+            fail(request, 400, "depth must be root or all.")
+        statuses = query_values(request, "status") or ["current"]
+        if any(s not in ("current", "archived", "trashed", "deleted") for s in statuses):
+            fail(request, 400, "Invalid content status.")
+        expand = request.query_params.get("expand", "")
+        found: list[Record] = []
+        seen = {page_id}
+
+        def walk(parent_id: str, level: int) -> None:
+            if depth == "root" and level > 1:
+                return
+            children = sorted(
+                (p for p in ctx.store["pages"] if p.get("parentId") == parent_id),
+                key=lambda p: p["position"],
+            )
+            for child in children:
+                if child["id"] in seen:
+                    continue
+                seen.add(child["id"])
+                if not can_view(ctx, child, grant):
+                    continue
+                if child.get("_type", "page") == "page" and child["status"] in statuses:
+                    found.append(child)
+                walk(child["id"], level + 1)
+
+        walk(page_id, 1)
+        items = [v1_content(request, ctx, p, grant, expand) for p in found]
+        return offset_page(request, ctx, items)
+
+    @router.get("/content/{page_id}/child/comment")
+    async def child_comments(request: Request, page_id: str) -> Record:
+        grant = confluence_auth(request, ctx, "comment")
+        page = get_page(request, ctx, grant, page_id)
+        locations = query_values(request, "location")
+        if any(loc not in ("inline", "footer", "resolved") for loc in locations):
+            fail(request, 400, "Invalid comment location.")
+        expand = request.query_params.get("expand", "")
+        items = [
+            v1_comment(request, ctx, page, c, grant, expand)
+            for c in ctx.store["comments"]
+            if c["pageId"] == page_id and (not locations or c.get("_location", "footer") in locations)
+        ]
+        return offset_page(request, ctx, items)
+
     @router.get("/content/{page_id}/child/attachment")
     async def attachments(request: Request, page_id: str) -> Record:
         grant = confluence_auth(request, ctx, "attachment")
@@ -391,6 +526,23 @@ def build_v1(ctx: ProviderContext) -> APIRouter:
                 }
             )
         return offset_page(request, ctx, items)
+
+    @router.get("/content/{page_id}/child/attachment/{attachment_id}/download")
+    async def download_attachment(request: Request, page_id: str, attachment_id: str) -> Response:
+        grant = confluence_auth(request, ctx, "attachment")
+        get_page(request, ctx, grant, page_id)
+        attachment = ctx.store["attachments"].get("att" + attachment_id.removeprefix("att"))
+        if not attachment or attachment["pageId"] != page_id or attachment["status"] != "current":
+            fail(request, 404, "Attachment not found.")
+        content = attachment_bytes(ctx, attachment)
+        return Response(
+            content,
+            media_type=attachment["mediaType"],
+            headers={
+                "Content-Disposition": "attachment; filename*=UTF-8''" + quote(attachment["title"], safe=""),
+                "ETag": '"' + attachment["_blob"] + '"',
+            },
+        )
 
     @router.get("/space")
     async def spaces(request: Request) -> Record:
@@ -412,6 +564,31 @@ def build_v1(ctx: ProviderContext) -> APIRouter:
         if not record or not space_role(ctx, record, grant):
             fail(request, 404, "Space not found.")
         return v1_space(request, ctx, record)
+
+    @router.get("/space/{space_key}/content/page")
+    async def space_content_pages(request: Request, space_key: str) -> Record:
+        grant = confluence_auth(request, ctx)
+        record = ctx.store["spaces"].first(key=space_key)
+        if not record or not space_role(ctx, record, grant):
+            fail(request, 404, "Space not found.")
+        depth = request.query_params.get("depth", "all")
+        if depth not in ("all", "root"):
+            fail(request, 400, "depth must be root or all.")
+        statuses = query_values(request, "status") or ["current"]
+        if any(s not in ("current", "archived", "trashed", "deleted") for s in statuses):
+            fail(request, 400, "Invalid content status.")
+        expand = request.query_params.get("expand", "")
+        pages = [
+            p
+            for p in ctx.store["pages"]
+            if p["spaceId"] == record["id"]
+            and p.get("_type", "page") == "page"
+            and p["status"] in statuses
+            and (depth == "all" or not p.get("parentId"))
+            and can_view(ctx, p, grant)
+        ]
+        items = [v1_content(request, ctx, p, grant, expand) for p in pages]
+        return offset_page(request, ctx, items)
 
     @router.get("/user")
     async def user(request: Request) -> Record:

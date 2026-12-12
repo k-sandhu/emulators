@@ -7,13 +7,14 @@ import json
 import re
 from datetime import date
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
 from emulators.core.auth import Grant
 from emulators.core.clock import isoformat_z
+from emulators.core.ids import stable_hash
 from emulators.core.provider import ProviderContext
 
 from .auth import jira_auth
@@ -41,6 +42,46 @@ COMMENT_ROLES = {
     "Developers": ("owner", "editor"),
     "Users": ("owner", "editor", "viewer", "commenter"),
 }
+PROJECT_ROLES: tuple[tuple[int, str, str, tuple[str, ...]], ...] = (
+    (
+        10002,
+        "Administrators",
+        "A project role that represents administrators in a project",
+        ("owner",),
+    ),
+    (
+        10003,
+        "Developers",
+        "A project role that represents developers who can create and edit issues in a project",
+        ("owner", "editor"),
+    ),
+    (
+        10004,
+        "Users",
+        "A project role that represents users who can browse issues in a project",
+        ("owner", "editor", "viewer", "commenter"),
+    ),
+)
+ROLE_BY_ID = {rid: (name, desc, levels) for rid, name, desc, levels in PROJECT_ROLES}
+
+
+def stable_int_id(*parts: object) -> int:
+    return 10000 + int(stable_hash("atlassian", *parts, length=7), 16)
+
+
+def expand_set(request: Request) -> set[str]:
+    return {item.strip() for item in query_values(request, "expand") if item.strip()}
+
+
+def get_project(request: Request, ctx: ProviderContext, grant: Grant, project_id: str) -> Record:
+    record = (
+        ctx.store["projects"].get(project_id)
+        or ctx.store["projects"].first(key=project_id)
+        or ctx.store["projects"].first(key=project_id.upper())
+    )
+    if not record or not project_role(ctx, record, grant):
+        fail(request, 404, "Project does not exist or you do not have permission to see it.")
+    return record
 
 
 def project_role(ctx: ProviderContext, project: Record, grant: Grant) -> str | None:
@@ -93,6 +134,224 @@ def project_wire(request: Request, project: Record) -> Record:
         for size in (16, 24, 32, 48)
     }
     return result
+
+
+def project_role_actors(ctx: ProviderContext, project: Record, role_id: int) -> list[Record]:
+    role_name, _, allowed_levels = ROLE_BY_ID[role_id]
+    role_members = {pid for pid, level in project["_roles"].items() if level in allowed_levels}
+    actors: list[Record] = []
+    covered: set[str] = set()
+    for group_wid in project.get("_role_groups", {}).get(role_name, ()):
+        group = ctx.store["groups"].first(_world_id=group_wid) or ctx.store["groups"].get(group_wid)
+        if not group:
+            continue
+        group_members = set(group["_members"])
+        if group_members and group_members <= role_members:
+            covered.update(group_members)
+            actors.append(
+                {
+                    "id": stable_int_id("role-actor", project["id"], role_id, "group", group["id"]),
+                    "displayName": group["name"],
+                    "type": "atlassian-group-role-actor",
+                    "name": group["name"],
+                    "actorGroup": {
+                        "name": group["name"],
+                        "displayName": group["name"],
+                        "groupId": group["id"],
+                    },
+                }
+            )
+    for pid in sorted(role_members - covered):
+        user = person_record(ctx, pid)
+        if not user:
+            continue
+        actors.append(
+            {
+                "id": stable_int_id("role-actor", project["id"], role_id, "user", user["id"]),
+                "displayName": user["displayName"],
+                "type": "atlassian-user-role-actor",
+                "actorUser": {"accountId": user["id"]},
+            }
+        )
+    return actors
+
+
+def project_role_wire(request: Request, ctx: ProviderContext, project: Record, role_id: int) -> Record:
+    role_name, description, _ = ROLE_BY_ID[role_id]
+    return {
+        "self": api_url(request, f"/rest/api/3/project/{project['id']}/role/{role_id}"),
+        "name": role_name,
+        "id": role_id,
+        "description": description,
+        "actors": project_role_actors(ctx, project, role_id),
+    }
+
+
+def holder_wire(
+    request: Request,
+    ctx: ProviderContext,
+    project: Record,
+    holder: Record,
+    expands: set[str],
+) -> Record:
+    result = copy.deepcopy(holder)
+    expand_all = "all" in expands
+    htype = result["type"]
+    if htype == "user":
+        if expand_all or "user" in expands or "holder.user" in expands:
+            user = ctx.store["users"].get(result["value"])
+            if user:
+                result["user"] = user_wire(request, jira_user(ctx, user["id"]))
+        else:
+            result["expand"] = "user"
+    elif htype == "group":
+        if expand_all or "group" in expands or "holder.group" in expands:
+            group = ctx.store["groups"].get(result["value"]) or ctx.store["groups"].first(
+                name=result["parameter"]
+            )
+            if group:
+                result["group"] = {
+                    "name": group["name"],
+                    "groupId": group["id"],
+                    "self": api_url(request, "/rest/api/3/group?groupId=" + quote(group["id"])),
+                }
+        else:
+            result["expand"] = "group"
+    elif htype == "projectRole":
+        if expand_all or "projectRole" in expands or "holder.projectRole" in expands:
+            role_id = int(result["value"])
+            meta = ROLE_BY_ID.get(role_id)
+            if meta:
+                result["projectRole"] = {
+                    "self": api_url(request, f"/rest/api/3/project/{project['id']}/role/{role_id}"),
+                    "name": meta[0],
+                    "id": role_id,
+                    "description": meta[1],
+                }
+        else:
+            result["expand"] = "projectRole"
+    return result
+
+
+def permission_scheme_id(project: Record) -> int:
+    return int(project.get("_permission_scheme_id", stable_int_id("perm-scheme", project["id"])))
+
+
+def permission_scheme_wire(
+    request: Request, ctx: ProviderContext, project: Record, expands: set[str]
+) -> Record:
+    scheme_id = permission_scheme_id(project)
+    all_staff = ctx.store["groups"].first(_world_id="g-all")
+    all_staff_members = set(all_staff["_members"]) if all_staff else set()
+    project_members = set(project["_roles"])
+    owners = sorted(pid for pid, level in project["_roles"].items() if level == "owner")
+
+    raw_grants: list[tuple[str, Record]] = [
+        ("BROWSE_PROJECTS", {"type": "projectRole", "parameter": "10004", "value": "10004"}),
+        ("BROWSE_PROJECTS", {"type": "projectRole", "parameter": "10003", "value": "10003"}),
+        ("BROWSE_PROJECTS", {"type": "projectRole", "parameter": "10002", "value": "10002"}),
+    ]
+    if all_staff and all_staff_members and all_staff_members <= project_members:
+        raw_grants.append(
+            (
+                "BROWSE_PROJECTS",
+                {"type": "group", "parameter": all_staff["name"], "value": all_staff["id"]},
+            )
+        )
+    for permission in (
+        "CREATE_ISSUES",
+        "EDIT_ISSUES",
+        "TRANSITION_ISSUES",
+        "ASSIGN_ISSUES",
+        "ADD_COMMENTS",
+    ):
+        raw_grants.append((permission, {"type": "projectRole", "parameter": "10003", "value": "10003"}))
+        raw_grants.append((permission, {"type": "projectRole", "parameter": "10002", "value": "10002"}))
+    for permission in ("ADMINISTER_PROJECTS", "DELETE_ISSUES"):
+        raw_grants.append((permission, {"type": "projectRole", "parameter": "10002", "value": "10002"}))
+    if len(owners) == 1 and not project.get("_role_groups", {}).get("Administrators"):
+        owner_user = person_record(ctx, owners[0])
+        if owner_user:
+            raw_grants.append(
+                (
+                    "ADMINISTER_PROJECTS",
+                    {"type": "user", "parameter": owner_user["id"], "value": owner_user["id"]},
+                )
+            )
+
+    permissions: list[Record] = []
+    for permission, holder in raw_grants:
+        grant_id = stable_int_id("perm-grant", scheme_id, permission, holder["type"], holder["value"])
+        permissions.append(
+            {
+                "id": grant_id,
+                "self": api_url(request, f"/rest/api/3/permissionscheme/{scheme_id}/permission/{grant_id}"),
+                "holder": holder_wire(request, ctx, project, holder, expands),
+                "permission": permission,
+            }
+        )
+    return {
+        "expand": "permissions,user,group,projectRole,field,all",
+        "id": scheme_id,
+        "self": api_url(request, f"/rest/api/3/permissionscheme/{scheme_id}"),
+        "name": f"{project['name']} Permission Scheme",
+        "description": f"Permission scheme reflecting access controls for {project['name']}.",
+        "permissions": permissions,
+    }
+
+
+def security_scheme_for_project(ctx: ProviderContext, project: Record) -> Record:
+    scheme_id = project.get("_security_scheme_id")
+    if scheme_id:
+        scheme = ctx.store["security_schemes"].get(str(scheme_id))
+        if scheme:
+            return scheme
+    fallback_id = str(stable_int_id("sec-scheme", project["id"]))
+    return {
+        "id": fallback_id,
+        "name": f"{project['name']} Issue Security Scheme",
+        "description": f"Default issue security scheme for {project['name']}.",
+        "defaultSecurityLevelId": None,
+        "levels": [],
+        "_project_id": project["id"],
+        "_members": [],
+    }
+
+
+def resolve_security_scheme(
+    request: Request, ctx: ProviderContext, grant: Grant, scheme_id: str
+) -> tuple[Record, Record]:
+    scheme = ctx.store["security_schemes"].get(scheme_id)
+    if scheme:
+        project = ctx.store["projects"].get(scheme["_project_id"])
+        if project and project_role(ctx, project, grant):
+            return scheme, project
+        fail(request, 404, "Issue security scheme not found.")
+    for project in ctx.store["projects"]:
+        if project_role(ctx, project, grant):
+            candidate = security_scheme_for_project(ctx, project)
+            if candidate["id"] == scheme_id:
+                return candidate, project
+    fail(request, 404, "Issue security scheme not found.")
+
+
+def security_scheme_wire(request: Request, scheme: Record) -> Record:
+    return {
+        "id": int(scheme["id"]),
+        "self": api_url(request, f"/rest/api/3/issuesecurityschemes/{scheme['id']}"),
+        "name": scheme["name"],
+        "description": scheme["description"],
+        "defaultSecurityLevelId": scheme.get("defaultSecurityLevelId"),
+        "levels": [
+            {
+                "id": level["id"],
+                "self": api_url(request, f"/rest/api/3/securitylevel/{level['id']}"),
+                "name": level["name"],
+                "description": level["description"],
+            }
+            for level in scheme.get("levels", [])
+        ],
+    }
 
 
 def comment_wire(request: Request, issue: Record, comment: Record) -> Record:
@@ -150,6 +409,8 @@ def issue_wire(
     for name in ("assignee", "reporter"):
         values[name] = user_wire(request, values.get(name))
     values["project"] = project_wire(request, values["project"])
+    if values.get("security"):
+        values["security"]["self"] = api_url(request, "/rest/api/3/securitylevel/" + values["security"]["id"])
     if "parent" in values:
         parent = ctx.store["issues"].get(values["parent"]["id"])
         if grant is not None and (not parent or not visible(ctx, parent, grant)):
@@ -404,10 +665,104 @@ def build_jira(ctx: ProviderContext) -> APIRouter:
     @router.get("/project/{project_id}")
     async def project(request: Request, project_id: str) -> Record:
         grant = jira_auth(request, ctx)
-        record = ctx.store["projects"].get(project_id) or ctx.store["projects"].first(key=project_id)
-        if not record or not project_role(ctx, record, grant):
-            fail(request, 404, "Project does not exist or you do not have permission to see it.")
-        return project_wire(request, record)
+        return project_wire(request, get_project(request, ctx, grant, project_id))
+
+    @router.get("/project/{project_id}/permissionscheme")
+    async def project_permission_scheme(request: Request, project_id: str) -> Record:
+        grant = jira_auth(request, ctx)
+        record = get_project(request, ctx, grant, project_id)
+        return permission_scheme_wire(request, ctx, record, expand_set(request))
+
+    @router.get("/permissionscheme/{scheme_id}")
+    async def permission_scheme(request: Request, scheme_id: str) -> Record:
+        grant = jira_auth(request, ctx)
+        expands = expand_set(request)
+        for record in ctx.store["projects"]:
+            if project_role(ctx, record, grant) and str(permission_scheme_id(record)) == scheme_id:
+                return permission_scheme_wire(request, ctx, record, expands)
+        fail(request, 404, "Permission scheme not found.")
+
+    @router.get("/project/{project_id}/role")
+    async def project_roles(request: Request, project_id: str) -> Record:
+        grant = jira_auth(request, ctx)
+        record = get_project(request, ctx, grant, project_id)
+        return {
+            role_name: api_url(request, f"/rest/api/3/project/{record['id']}/role/{role_id}")
+            for role_id, role_name, _, _ in PROJECT_ROLES
+        }
+
+    @router.get("/project/{project_id}/role/{role_id}")
+    async def project_role_detail(request: Request, project_id: str, role_id: str) -> Record:
+        grant = jira_auth(request, ctx)
+        record = get_project(request, ctx, grant, project_id)
+        if not role_id.isdecimal() or int(role_id) not in ROLE_BY_ID:
+            fail(request, 404, "Project role not found.")
+        return project_role_wire(request, ctx, record, int(role_id))
+
+    @router.get("/project/{project_id}/issuesecuritylevelscheme")
+    async def project_security_scheme(request: Request, project_id: str) -> Record:
+        grant = jira_auth(request, ctx)
+        record = get_project(request, ctx, grant, project_id)
+        return security_scheme_wire(request, security_scheme_for_project(ctx, record))
+
+    @router.get("/issuesecurityschemes/{scheme_id}")
+    async def security_scheme(request: Request, scheme_id: str) -> Record:
+        grant = jira_auth(request, ctx)
+        scheme, _ = resolve_security_scheme(request, ctx, grant, scheme_id)
+        return security_scheme_wire(request, scheme)
+
+    @router.get("/issuesecurityschemes/{scheme_id}/members")
+    async def security_scheme_members(request: Request, scheme_id: str) -> Record:
+        grant = jira_auth(request, ctx)
+        scheme, record = resolve_security_scheme(request, ctx, grant, scheme_id)
+        start = integer(request, request.query_params.get("startAt"), "startAt", 0, 2147483647, 0)
+        limit = integer(request, request.query_params.get("maxResults"), "maxResults", 50, 1000)
+        level_ids = set(query_values(request, "issueSecurityLevelId"))
+        expands = expand_set(request)
+        members = [
+            m for m in scheme.get("_members", []) if not level_ids or m["issueSecurityLevelId"] in level_ids
+        ]
+        base_pairs = [
+            (k, v) for k, v in request.query_params.multi_items() if k not in ("startAt", "maxResults")
+        ]
+        base_url = api_url(request, f"/rest/api/3/issuesecurityschemes/{scheme['id']}/members")
+        result: Record = {
+            "self": base_url + "?" + urlencode([*base_pairs, ("startAt", start), ("maxResults", limit)]),
+            "startAt": start,
+            "maxResults": limit,
+            "total": len(members),
+            "isLast": start + limit >= len(members),
+            "values": [
+                {
+                    "id": m["id"],
+                    "issueSecurityLevelId": m["issueSecurityLevelId"],
+                    "holder": holder_wire(request, ctx, record, m["holder"], expands),
+                }
+                for m in members[start : start + limit]
+            ],
+        }
+        if not result["isLast"]:
+            result["nextPage"] = (
+                base_url + "?" + urlencode([*base_pairs, ("startAt", start + limit), ("maxResults", limit)])
+            )
+        return result
+
+    @router.get("/securitylevel/{level_id}")
+    async def security_level(request: Request, level_id: str) -> Record:
+        grant = jira_auth(request, ctx)
+        for scheme in ctx.store["security_schemes"]:
+            project = ctx.store["projects"].get(scheme["_project_id"])
+            if not project or not project_role(ctx, project, grant):
+                continue
+            for level in scheme.get("levels", []):
+                if level["id"] == level_id:
+                    return {
+                        "id": level["id"],
+                        "self": api_url(request, f"/rest/api/3/securitylevel/{level['id']}"),
+                        "name": level["name"],
+                        "description": level["description"],
+                    }
+        fail(request, 404, "Security level not found.")
 
     async def search_result(request: Request, payload: Record) -> Record:
         grant = jira_auth(request, ctx)

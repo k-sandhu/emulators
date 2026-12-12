@@ -138,12 +138,22 @@ def confluence_auth(request: Request, ctx: ProviderContext, resource: str = "pag
     if resource == "page":
         if path.endswith("/ancestors"):
             resource = "metadata"
-        elif path.endswith("/footer-comments"):
+        elif path.endswith("/footer-comments") or path.endswith("/child/comment"):
             resource = "comment"
         elif path.endswith("/direct-children"):
             resource = "hierarchy"
         elif "/restriction/" in path:
             resource = "restriction"
+    if resource == "descendant":
+        return authenticate(
+            request,
+            ctx,
+            scopes=(
+                "read:confluence-content.all",
+                "read:page:confluence",
+                "read:hierarchical-content:confluence",
+            ),
+        )
     if request.method in ("POST", "PUT", "DELETE") and resource != "user":
         properties = "properties" in path.split("/")
         granular = (

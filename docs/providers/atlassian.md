@@ -176,11 +176,15 @@ attachment metadata/download access; bytes are cached in `ctx.store.blobs`.
 | GET | `/content/search` | CQL content results, expansions, cursor/limit and next link |
 | GET | `/search` | CQL search results with content, excerpt highlighting, container and modification date |
 | GET | `/content/{id}` | `expand=body.storage,version,ancestors,space,restrictions.read.restrictions.user,history.lastUpdated` |
-| GET | `/content/{id}/restriction/byOperation` | Read/update user restrictions |
+| GET | `/content/{id}/descendant/page` | Transitive visible descendant pages; `depth=all\|root`, `expand`, offset pagination |
+| GET | `/content/{id}/child/comment` | Comments on a visible page; `expand=body.storage,version,history,space,container`, offset pagination |
+| GET | `/content/{id}/restriction/byOperation` | Read/update user and group restrictions |
 | GET | `/content/{id}/restriction/byOperation/{read|update}` | One operation's restrictions |
 | GET | `/content/{id}/child/attachment` | v1 attachment metadata and binary links |
+| GET | `/content/{id}/child/attachment/{attachmentId}/download` | Attachment binary download (`Content-Type`, `Content-Disposition`, `ETag`), enforcing page ACLs |
 | GET | `/space` | Visible spaces, `spaceKey`, type and offset pagination |
 | GET | `/space/{key}` | Visible space details; follows returned self links |
+| GET | `/space/{key}/content/page` | Visible pages in a space; `depth=all\|root`, `expand`, offset pagination |
 | GET | `/user` | Lookup by `accountId`; follows user self links |
 | GET | `/user/current` | Confluence user shape |
 
@@ -211,6 +215,14 @@ by project key and numeric issue number.
 | GET | `/myself` | Current delegated Jira user |
 | GET | `/project/search` | Visible OPS/ENG projects, `query`, `startAt`, `maxResults` (50 default, 100 maximum) |
 | GET | `/project/{idOrKey}` | Visible project details and fetchable self links |
+| GET | `/project/{idOrKey}/permissionscheme` | Project permission scheme; `expand=permissions,user,projectRole,group` |
+| GET | `/permissionscheme/{schemeId}` | Fetchable permission scheme self link for visible projects |
+| GET | `/project/{idOrKey}/role` | Role name → URL map (`Administrators`, `Developers`, `Users`) |
+| GET | `/project/{idOrKey}/role/{roleId}` | Role details and world-backed user/group actors (`10002`, `10003`, `10004`) |
+| GET | `/project/{idOrKey}/issuesecuritylevelscheme` | Project issue security scheme and security levels |
+| GET | `/issuesecurityschemes/{schemeId}` | Fetchable issue security scheme self link |
+| GET | `/issuesecurityschemes/{schemeId}/members` | Paginated security level members; `issueSecurityLevelId`, `startAt`, `maxResults`, `expand` |
+| GET | `/securitylevel/{levelId}` | Fetchable security level details for visible projects |
 | GET, POST | `/search/jql` | Enhanced bounded JQL; `nextPageToken` pagination |
 | GET | `/issue/{keyOrId}` | All supported fields by default; `fields` projection/exclusion |
 | POST | `/issue` | Returns 201 and `{id,key,self}` |
@@ -235,7 +247,8 @@ project = OPS AND status != Done AND assignee = currentUser() ORDER BY updated D
 ```
 
 Issue fields include summary, ADF description, status/category, assignee, reporter, priority,
-labels, created/updated, due date, issue type, project and an epic parent. Writable fields are
+labels, created/updated, due date, issue type, project, an epic parent, and `security` on
+restricted fieldwork issues (linked to `ENG`'s issue security scheme). Writable fields are
 validated atomically. `update` supports `set`, plus label `add` and `remove`. Change status through
 transitions (`11` To Do, `21` In Progress, `31` Done). Invalid and unavailable transitions return 400.
 Creation also honors `update` field operations. Malformed intermediate label sets, nested ADF,

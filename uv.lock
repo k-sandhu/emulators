@@ -570,7 +570,16 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+all = [
+    { name = "requests" },
+]
+finance = [
+    { name = "requests" },
+]
 requests = [
+    { name = "requests" },
+]
+workspace = [
     { name = "requests" },
 ]
 
@@ -607,11 +616,14 @@ requires-dist = [
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.8" },
     { name = "python-dateutil", specifier = ">=2.8" },
     { name = "python-multipart", specifier = ">=0.0.9" },
+    { name = "requests", marker = "extra == 'all'", specifier = ">=2.31" },
+    { name = "requests", marker = "extra == 'finance'", specifier = ">=2.31" },
     { name = "requests", marker = "extra == 'requests'", specifier = ">=2.31" },
+    { name = "requests", marker = "extra == 'workspace'", specifier = ">=2.31" },
     { name = "tzdata", specifier = ">=2024.1" },
     { name = "uvicorn", specifier = ">=0.29" },
 ]
-provides-extras = ["requests"]
+provides-extras = ["requests", "workspace", "storage", "healthcare", "warehouse", "logistics", "finance", "devtools", "design", "mcp", "all"]
 
 [package.metadata.requires-dev]
 dev = [

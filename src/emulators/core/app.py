@@ -258,4 +258,128 @@ def admin_router(ctx: ProviderContext) -> APIRouter:
             result = await result
         return result
 
+    @router.post("/seed/import")
+    async def seed_import(payload: dict[str, Any] = Body(...), replace: bool = False) -> dict[str, Any]:
+        """Import or overlay custom JSON records into this provider's store."""
+        from emulators.core.data_loader import import_provider_data
+
+        try:
+            return import_provider_data(ctx, payload, replace=replace)
+        except ValueError as exc:
+            raise EmulatorError(400, {"error": str(exc)}) from exc
+
+    @router.get("/seed/export")
+    async def seed_export(include_internal: bool = False) -> dict[str, Any]:
+        """Export this provider's current state as a reusable JSON data pack."""
+        from emulators.core.data_loader import export_provider_data
+
+        return export_provider_data(ctx, include_internal=include_internal)
+
+    def _resolve_mcp_user(request: Request) -> str | None:
+        from emulators.core.auth import bearer_token
+
+        explicit = request.headers.get("x-emulator-user")
+        if explicit:
+            return explicit
+        tok = bearer_token(request)
+        if tok:
+            grant = ctx.tokens.resolve(tok)
+            if grant is not None and grant.user_id:
+                return grant.user_id
+        return None
+
+    @router.get("/mcp")
+    async def mcp_info(request: Request) -> Response:
+        """Describe this provider's MCP server, or open an SSE endpoint event for SSE MCP clients."""
+        import json
+
+        from emulators.core.provider import external_base
+        from emulators.mcp.registry import get_mcp_spec
+
+        spec = get_mcp_spec(ctx.name)
+        if spec is None:
+            return JSONResponse({"available": False, "provider": ctx.name}, status_code=404)
+        accept = request.headers.get("accept", "")
+        if "text/event-stream" in accept:
+            session_id = request.headers.get("mcp-session-id") or f"mcp-{ctx.name}-{ctx.ids.hex(12)}"
+            endpoint = f"{external_base(request)}/_emulator/mcp?session_id={session_id}"
+            body = (
+                f"event: endpoint\ndata: {endpoint}\n\n"
+                f"event: server_info\ndata: {json.dumps(spec.metadata())}\n\n"
+            )
+            return Response(
+                content=body,
+                media_type="text/event-stream",
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Mcp-Session-Id": session_id,
+                    "X-Accel-Buffering": "no",
+                },
+            )
+        return JSONResponse(
+            {
+                "available": True,
+                "transports": ["streamable_http", "sse", "stdio"],
+                "endpoint": f"{external_base(request)}/_emulator/mcp",
+                **spec.metadata(),
+                "tools": [t.name for t in spec.tools],
+            }
+        )
+
+    @router.delete("/mcp")
+    async def mcp_close_session() -> Response:
+        """Terminate a Streamable HTTP MCP session (RFC/MCP 2025-03-26)."""
+        return Response(status_code=204)
+
+    @router.post("/mcp")
+    async def mcp_rpc(request: Request) -> Response:
+        """Streamable HTTP (JSON or SSE-framed) JSON-RPC 2.0 endpoint for this provider's MCP server."""
+        import json
+
+        from emulators.mcp.registry import build_mcp_server
+
+        try:
+            body = await request.json()
+        except ValueError:
+            return JSONResponse(
+                {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error."}},
+                status_code=400,
+            )
+        session_id = request.headers.get("mcp-session-id") or f"mcp-{ctx.name}-{ctx.ids.hex(12)}"
+        wants_sse = "text/event-stream" in request.headers.get("accept", "") and (
+            "application/json" not in request.headers.get("accept", "")
+            or request.query_params.get("stream") in ("1", "true")
+        )
+        user = _resolve_mcp_user(request)
+        try:
+            server = build_mcp_server(ctx.name, ctx.hub, ctx, user=user)
+        except KeyError as exc:
+            return JSONResponse(
+                {"jsonrpc": "2.0", "id": None, "error": {"code": -32601, "message": str(exc)}},
+                status_code=404,
+            )
+        headers = {"Mcp-Session-Id": session_id, "MCP-Protocol-Version": "2025-03-26"}
+        try:
+            if isinstance(body, list):
+                replies = []
+                for item in body:
+                    r = await server.handle_message(item)
+                    if r is not None:
+                        replies.append(r)
+                if not replies:
+                    return Response(status_code=202, headers=headers)
+                if wants_sse:
+                    frames = "".join(f"event: message\ndata: {json.dumps(r)}\n\n" for r in replies)
+                    return Response(content=frames, media_type="text/event-stream", headers=headers)
+                return JSONResponse(replies, headers=headers)
+            reply = await server.handle_message(body)
+            if reply is None:
+                return Response(status_code=202, headers=headers)
+            if wants_sse:
+                frame = f"event: message\ndata: {json.dumps(reply)}\n\n"
+                return Response(content=frame, media_type="text/event-stream", headers=headers)
+            return JSONResponse(reply, headers=headers)
+        finally:
+            await server.aclose()
+
     return router

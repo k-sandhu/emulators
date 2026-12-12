@@ -1,12 +1,12 @@
 [project]
 name = "emulators"
 version = "0.1.0"
-description = "High-fidelity local emulators of SaaS APIs (Microsoft Graph, Google Workspace, Box, Dropbox, Stripe, Twilio, WhatsApp, Messenger, Salesforce, QuickBooks, Zoom, Slack) for realistic integration testing."
+description = "High-fidelity local emulators of enterprise APIs, protocols, and MCP servers for realistic integration testing."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 authors = [{ name = "k-sandhu" }]
-keywords = ["emulator", "mock", "integration-testing", "microsoft-graph", "google-drive", "stripe", "twilio", "zoom"]
+keywords = ["emulator", "mock", "integration-testing", "mcp", "saas", "api"]
 classifiers = [
     "Framework :: FastAPI",
     "Framework :: Pytest",
@@ -32,6 +32,18 @@ dependencies = [
 [project.optional-dependencies]
 # ``requests``-based SDKs (stripe, twilio, dropbox, simple-salesforce) are intercepted when present.
 requests = ["requests>=2.31"]
+# Domain install markers for modular consumer setups (pair with ``emulators serve --profile <name>``
+# or ``emulators subset --profile <name> --output <dir>`` to build a trimmed wheel).
+workspace = ["requests>=2.31"]
+storage = []
+healthcare = []
+warehouse = []
+logistics = []
+finance = ["requests>=2.31"]
+devtools = []
+design = []
+mcp = []
+all = ["requests>=2.31"]
 
 [project.scripts]
 emulators = "emulators.cli:main"

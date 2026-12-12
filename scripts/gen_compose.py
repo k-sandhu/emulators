@@ -46,7 +46,9 @@ def compose(
     unknown = sorted(set(wanted or []) - set(providers))
     if unknown:
         raise ValueError(f"Unknown providers: {', '.join(unknown)}")
-    aliases = concrete_hosts(sorted({host for provider in providers.values() for host in provider.hosts}))
+    vendor_hosts = {host for provider in providers.values() for host in provider.hosts}
+    mcp_hosts = {f"mcp.{name}.emulators.local" for name in providers}
+    aliases = concrete_hosts(sorted(vendor_hosts | mcp_hosts))
     environment = {
         "EMULATORS_PORT": "80",
         "EMULATORS_HTTPS_PORT": "443" if https else "0",

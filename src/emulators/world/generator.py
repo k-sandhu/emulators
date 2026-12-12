@@ -57,6 +57,7 @@ from emulators.world.model import (
     Vendor,
     World,
 )
+from emulators.world.operations import build_operations
 
 MOBILE_AREA = {"toronto": "647", "new_york": "917", "chicago": "773", "london": None}
 OFFICE_AREA = {"toronto": "416", "new_york": "212", "chicago": "312", "london": None}
@@ -121,6 +122,14 @@ class _Builder:
         self.deals, self.leads, self.cases = self._crm()
         self.products, self.card_customers = self._stripe()
         self.conversations = self._conversations()
+        ops = build_operations(
+            seed=self.seed,
+            anchor=self.anchor,
+            offices=self.offices,
+            employees=self.employees,
+            clients=self.clients,
+            vendors=self.vendors,
+        )
         return World(
             seed=self.seed,
             anchor=self.anchor,
@@ -149,6 +158,7 @@ class _Builder:
             products=self.products,
             card_customers=self.card_customers,
             conversations=self.conversations,
+            **ops,  # type: ignore[arg-type]
         )
 
     # -- helpers ---------------------------------------------------------------------

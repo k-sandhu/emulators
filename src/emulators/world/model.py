@@ -21,7 +21,28 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from emulators.world.operations import (
+        DispatchStop,
+        FleetDepot,
+        FleetDriver,
+        FleetVehicle,
+        FulfillmentOrder,
+        InventorySku,
+        LabInstrument,
+        LabOrder,
+        LabPanelSpec,
+        LabResult,
+        ObjectBucketSpec,
+        RoutePlanRecord,
+        SftpPartnerAccount,
+        StockPosition,
+        StorageMountSpec,
+        Warehouse,
+        WarehouseReceipt,
+    )
 
 Role = Literal["owner", "editor", "commenter", "viewer"]
 Platform = Literal["teams", "zoom", "meet"]
@@ -629,6 +650,24 @@ class World:
     products: list[Product]
     card_customers: list[CardCustomer]
     conversations: list[Conversation]
+    # Operational domains (LIS/LIMS, WMS/Inventory, Fleet/Dispatch, Storage/SFTP/S3).
+    lab_panels: list[LabPanelSpec] = field(default_factory=list)
+    lab_instruments: list[LabInstrument] = field(default_factory=list)
+    lab_orders: list[LabOrder] = field(default_factory=list)
+    lab_results: list[LabResult] = field(default_factory=list)
+    warehouses: list[Warehouse] = field(default_factory=list)
+    inventory_skus: list[InventorySku] = field(default_factory=list)
+    stock_positions: list[StockPosition] = field(default_factory=list)
+    warehouse_receipts: list[WarehouseReceipt] = field(default_factory=list)
+    fulfillment_orders: list[FulfillmentOrder] = field(default_factory=list)
+    fleet_depots: list[FleetDepot] = field(default_factory=list)
+    fleet_vehicles: list[FleetVehicle] = field(default_factory=list)
+    fleet_drivers: list[FleetDriver] = field(default_factory=list)
+    dispatch_stops: list[DispatchStop] = field(default_factory=list)
+    route_plans: list[RoutePlanRecord] = field(default_factory=list)
+    storage_mounts: list[StorageMountSpec] = field(default_factory=list)
+    sftp_partners: list[SftpPartnerAccount] = field(default_factory=list)
+    object_buckets: list[ObjectBucketSpec] = field(default_factory=list)
     _index: dict[str, dict[str, object]] = field(default_factory=dict, repr=False)
 
     # -- lookups ---------------------------------------------------------------------
