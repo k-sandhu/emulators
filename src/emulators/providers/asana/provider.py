@@ -43,9 +43,18 @@ class AsanaProvider(Provider):
         seed(ctx)
 
     def build(self, app: FastAPI, ctx: ProviderContext) -> None:
-        from emulators.providers.asana import attachments, auth, directory, events, projects, social, tasks
+        from emulators.providers.asana import (
+            attachments,
+            auth,
+            directory,
+            events,
+            projects,
+            search,
+            social,
+            tasks,
+        )
 
-        for module in (auth, directory, projects, tasks, social, attachments, events):
+        for module in (auth, directory, projects, tasks, search, social, attachments, events):
             module.register(app, ctx)
 
     def info(self, ctx: ProviderContext) -> dict[str, Any]:

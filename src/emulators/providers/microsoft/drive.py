@@ -355,7 +355,8 @@ async def dispatch(request: Request, ctx: ProviderContext, drive: dict[str, Any]
         )
     if tail in ("root/delta", "delta") and request.method == "GET":
         return delta(request, ctx, drive, p)
-    search = re.fullmatch(r"(?:root|items/([^/]+))/search\(q='((?:[^']|'')*)'\)", tail)
+    # ``/drive/search(q='..')`` is documented beside ``/drive/root/search(q='..')``.
+    search = re.fullmatch(r"(?:(?:root|items/([^/]+))/)?search\(q='((?:[^']|'')*)'\)", tail)
     if search and request.method == "GET":
         anchor = dm.require_item(ctx, drive["id"], search.group(1) or drive["_root"], p)
         term = search.group(2).replace("''", "'").casefold()

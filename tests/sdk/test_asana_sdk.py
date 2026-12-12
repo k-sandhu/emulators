@@ -81,6 +81,100 @@ def test_official_sdk_task_project_subtask_dependency_and_approval_lifecycle(api
     assert deleted.value.status == 404 and "errors" in json.loads(deleted.value.body)
 
 
+def test_official_sdk_task_search_filters_sorting_and_single_page(api: Any) -> None:
+    projects, tasks = asana.ProjectsApi(api), asana.TasksApi(api)
+    wid = workspace(api)
+    project = projects.create_project({"data": {"name": "SDK search", "workspace": wid}}, {})
+    created = [
+        tasks.create_task(
+            {
+                "data": {
+                    "name": f"Sdksearch item {index}",
+                    "projects": [project["gid"]],
+                    "assignee": "me",
+                    "due_on": f"2026-12-0{4 - index}",
+                }
+            },
+            {},
+        )
+        for index in range(1, 4)
+    ]
+    tasks.update_task({"data": {"completed": True}}, created[0]["gid"], {})
+    # The fixture's page_limit of 2 is sent as `limit`; search has no next_page, so one page ends it.
+    assert len(list(tasks.search_tasks_for_workspace(wid, {"text": "sdksearch"}))) == 2
+    rows = list(
+        tasks.search_tasks_for_workspace(
+            wid,
+            {
+                "text": "sdksearch",
+                "assignee.any": "me",
+                "projects.any": project["gid"],
+                "completed": False,
+                "is_subtask": False,
+                "due_on.after": "2026-11-30",
+                "sort_by": "due_date",
+                "sort_ascending": True,
+                "limit": 50,
+                "opt_fields": "name,due_on,completed,assignee.email",
+            },
+        )
+    )
+    assert rows == [
+        {
+            "gid": row["gid"],
+            "name": row["name"],
+            "due_on": row["due_on"],
+            "completed": False,
+            "assignee": {"gid": row["assignee"]["gid"], "email": "maya.chen@halcyonadvisory.example"},
+        }
+        for row in (created[2], created[1])
+    ]
+    compact = list(
+        tasks.search_tasks_for_workspace(wid, {"text": "sdksearch", "completed": True, "limit": 50})
+    )
+    assert compact == [
+        {
+            "gid": created[0]["gid"],
+            "resource_type": "task",
+            "name": "Sdksearch item 1",
+            "resource_subtype": "default_task",
+        }
+    ]
+    with pytest.raises(asana.rest.ApiException) as invalid:
+        list(tasks.search_tasks_for_workspace(wid, {"sort_by": "name"}))
+    assert invalid.value.status == 400 and "errors" in json.loads(invalid.value.body)
+    api.configuration.access_token = "asana-dev-p035"
+    assert list(tasks.search_tasks_for_workspace(wid, {"text": "sdksearch", "limit": 50})) == []
+
+
+def test_official_sdk_typeahead_types_count_and_visibility(api: Any) -> None:
+    typeahead, tasks = asana.TypeaheadApi(api), asana.TasksApi(api)
+    wid = workspace(api)
+    row = tasks.create_task({"data": {"name": "Sdktypeahead draft", "workspace": wid}}, {})
+    assert list(typeahead.typeahead_for_workspace(wid, "task", {"query": "sdktype"})) == [
+        {"gid": row["gid"], "resource_type": "task", "name": row["name"], "resource_subtype": "default_task"}
+    ]
+    users = list(
+        typeahead.typeahead_for_workspace(wid, "user", {"query": "maya", "opt_fields": "name,email"})
+    )
+    assert users[0]["email"] == "maya.chen@halcyonadvisory.example" and set(users[0]) == {
+        "gid",
+        "name",
+        "email",
+    }
+    assert len(list(typeahead.typeahead_for_workspace(wid, "user", {}))) == 20
+    assert len(list(typeahead.typeahead_for_workspace(wid, "tag", {"count": 5}))) == 5
+    assert [
+        item["resource_type"] for item in typeahead.typeahead_for_workspace(wid, "project", {"count": 3})
+    ] == ["project"] * 3
+    assert list(typeahead.typeahead_for_workspace(wid, "goal", {"query": "a"})) == []
+    with pytest.raises(asana.rest.ApiException) as invalid:
+        list(typeahead.typeahead_for_workspace(wid, "story", {}))
+    assert invalid.value.status == 400 and "errors" in json.loads(invalid.value.body)
+    api.configuration.access_token = "asana-dev-p035"
+    assert list(typeahead.typeahead_for_workspace(wid, "task", {"query": "sdktype"})) == []
+
+
 def test_official_sdk_comments_and_multipart_real_attachment(api: Any, tmp_path: Path) -> None:
     tasks, stories, attachments = asana.TasksApi(api), asana.StoriesApi(api), asana.AttachmentsApi(api)
     row = tasks.create_task({"data": {"name": "SDK file task", "workspace": workspace(api)}}, {})
