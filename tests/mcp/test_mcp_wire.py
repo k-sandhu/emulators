@@ -118,3 +118,15 @@ async def test_integer_parameter(make_client: Any, vendor: str, tool: str, key: 
         )
     reply = response.json()
     assert "error" in reply or reply.get("result", {}).get("isError") is True
+
+
+def test_mcp_catalog_identifies_what_was_verified() -> None:
+    specs = discover_mcp_specs()
+    assert {
+        k for k, s in specs.items() if s.metadata()["verificationScope"] == "pinned-tool-definitions"
+    } == {"twilio", "xero", "notion"}
+    for spec in specs.values():
+        if spec.official_status == "official-matched":
+            assert spec.verification_scope == "selected-operations"
+        if not spec.matches_official:
+            assert spec.verification_scope == "custom"

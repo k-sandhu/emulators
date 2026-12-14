@@ -183,7 +183,7 @@ Notifications honor the framework's sync/async/manual delivery modes and journal
   separate table payloads. View-scoped/schema webhook specifications are rejected.
   Dispatch retries follow the framework rather than Airtable's production schedule;
   notification coalescing and delivery-failure deactivation are not modeled.
-- Live rate and billing quotas are not enforced; use framework 429 fault injection.
+- [Configured usage limits](../howto/rate-limits.md) cover base and user windows. Monthly billing quotas are excluded.
 
 ## Validation and primary references
 

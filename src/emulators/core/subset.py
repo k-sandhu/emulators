@@ -99,6 +99,8 @@ dependencies = [
     "tzdata>=2024.1",
     "python-dateutil>=2.8",
     "jsonschema>=4.23",
+    "graphql-core>=3.2.6,<3.3",
+    "pydantic>=2.7",
 ]
 
 [project.scripts]

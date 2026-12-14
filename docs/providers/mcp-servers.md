@@ -19,7 +19,7 @@ of all hosted tools or exact response formatting. See [what is tested](mcp.md) a
 [quota behavior](../howto/rate-limits.md).
 
 - **Total MCP servers:** 55 (covering 100% of discovered providers)
-- **Total MCP tools:** 781
+- **Total MCP tools:** 782
 - **Official-matched / Official-local-mirror:** 23
 - **Custom-full (excluded from official comparison):** 32
 
@@ -95,7 +95,7 @@ Each server reports `matchesOfficial`, `officialStatus`, and `officialReference`
 | `servicenow` | servicenow-mcp-server | `custom-full` | No | 10 | None (no official vendor MCP) | Custom full-coverage MCP server driving the emulated ServiceNow REST Table API (/api/now/table/{table}) and Stats API (/api/now/stats/{table}) with ACL enforcement. |
 | `sftp` | sftp-mcp | `custom-full` | No | 10 | None (no official vendor MCP) | Custom full-coverage MCP server for the SFTPGo v2 Admin and WebClient API (status, host keys, users, virtual folders, user file transfers, and audit events). |
 | `shipbob` | shipbob-mcp | `custom-full` | No | 10 | None (no official vendor MCP) | Custom full-coverage MCP server for the ShipBob WMS & Inventory API v1.0/v2.0 (channels, fulfillment centers, products, inventory adjustments, WROs, orders, and shipping estimates). |
-| `shopify` | shopify-admin-mcp | `official-matched` | Yes | 12 | Shopify Admin MCP Server (products, inventory, orders, fulfillments, customers) | Matches Shopify Admin MCP Server capabilities for shop profile, locations, products, inventory levels, customers, orders, fulfillments, and draft orders via Admin REST API 2024-10. |
+| `shopify` | shopify-admin-mcp | `official-matched` | Yes | 13 | Shopify Admin MCP Server (products, inventory, orders, fulfillments, customers) | Admin REST workflows plus shop and product GraphQL operations. The admin_graphql tool is a local adapter. Hosted tool schemas remain unverified. |
 | `slack` | slack-mcp | `official-matched` | Yes | 12 | https://docs.slack.dev/ai/slack-mcp-server/ (Slack MCP) | Matches the official Slack MCP server tool surface (channels, messaging, threads, reactions, history, users, and search) over the emulated Slack Web API. |
 | `square` | square-mcp | `official-matched` | Yes | 9 | https://developer.squareup.com/docs/mcp (square-mcp-server) | Matches official Square MCP patterns for all emulated Square API domains (Locations, Catalog, and Inventory). Payments, Customers, Orders, and Invoices are outside the Square retail inventory emulator subset. |
 | `stripe` | stripe-mcp | `official-matched` | Yes | 15 | https://docs.stripe.com/mcp (@stripe/agent-toolkit) | Matches official @stripe/agent-toolkit tool names and parameters against the local Stripe test-mode REST API (/v1/*). |
@@ -106,3 +106,10 @@ Each server reports `matchesOfficial`, `officialStatus`, and `officialReference`
 | `xero` | xero-mcp-server | `official-local-mirror` | Yes | 51 | https://github.com/XeroAPI/xero-mcp-server (@xeroapi/xero-mcp-server@0.0.17) | Native Python mirror of @xeroapi/xero-mcp-server@0.0.17 hyphenated tool names and schemas backed directly by Xero Accounting API 2.0. The pinned upstream Node MCP server container is also packaged in docker/mcp/xero. |
 | `zendesk` | zendesk-support-mcp | `custom-full` | No | 12 | None (no official vendor MCP) | Custom full-featured MCP server for the Zendesk Support REST API v2 covering organizations, users, tickets, comments, end-user requests, and cursor incremental exports. |
 | `zoom` | zoom-mcp | `custom-full` | No | 7 | None (no official vendor MCP) | Custom full-featured MCP server for the Zoom REST API v2. |
+
+## Reading coverage flags
+
+`verificationScope` in server metadata and initialization distinguishes
+`pinned-tool-definitions`, `selected-operations` and `custom`. A server with a vendor
+reference can expose additional local operations and omit vendor features. See
+[the pinned package and workflow checks](mcp.md) for versions and known differences.

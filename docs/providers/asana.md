@@ -261,3 +261,8 @@ uv run --frozen --with asana pytest tests/sdk/test_asana_sdk.py -q
 - [Attachment upload](https://developers.asana.com/reference/createattachmentforobject),
   [webhook creation](https://developers.asana.com/reference/createwebhook), and
   [webhook delivery guide](https://developers.asana.com/docs/webhooks-guide).
+
+## Limit scenarios
+
+See the [usage profile table](../howto/rate-limits.md) for the optional `USAGE_PLAN`
+settings, supported operations and assumptions for this provider.

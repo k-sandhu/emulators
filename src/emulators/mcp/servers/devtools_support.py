@@ -1376,6 +1376,16 @@ async def _shopify_call(
     )
 
 
+async def _shopify_graphql(call: McpCallContext, args: dict[str, Any]) -> Any:
+    return await call.api_json(
+        "POST",
+        "/admin/api/2026-10/graphql.json",
+        host=_SHOPIFY_HOST,
+        headers=await _shopify_headers(call),
+        json_body=args,
+    )
+
+
 async def _shopify_get_shop(call: McpCallContext, args: dict[str, Any]) -> Any:
     return await _shopify_call(call, "GET", "/shop.json", params={"fields": args.get("fields")})
 
@@ -1595,14 +1605,29 @@ SHOPIFY_SPEC = McpServerSpec(
     official_status="official-matched",
     official_reference="Shopify Admin MCP Server (products, inventory, orders, fulfillments, customers)",
     official_notes=(
-        "Matches Shopify Admin MCP Server capabilities for shop profile, locations, products, "
-        "inventory levels, customers, orders, fulfillments, and draft orders via Admin REST API 2024-10."
+        "Admin REST workflows plus shop and product GraphQL operations. "
+        "The admin_graphql tool is a local adapter. Hosted tool schemas remain unverified."
     ),
     instructions=(
         "Use Shopify Admin MCP tools to inspect the storefront, manage catalog products and stock levels, "
         "search customers, create orders, and fulfill shipments."
     ),
     tools=[
+        McpTool(
+            name="admin_graphql",
+            description="Run an Admin GraphQL shop or product operation against this store.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "variables": {"type": "object"},
+                    "operationName": {"type": "string"},
+                },
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+            handler=_shopify_graphql,
+        ),
         McpTool(
             name="get_shop",
             description="Retrieve the Shopify store profile and configuration.",

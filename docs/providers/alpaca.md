@@ -99,3 +99,8 @@ The optional official SDK test runs with
 ## Compatibility notes
 
 The paper account configuration endpoint and get_account_config report the long-only cash configuration. Positions include asset_marginable from the corresponding asset.
+
+## Limit scenarios
+
+See the [usage profile table](../howto/rate-limits.md) for the optional `USAGE_PLAN`
+settings, supported operations and assumptions for this provider.

@@ -70,7 +70,7 @@ class Shopify(Provider):
             call_next: Callable[[Request], Awaitable[Response]],
         ) -> Response:
             path = request.url.path.removeprefix(request.scope.get("root_path", ""))
-            if path.startswith(("/_emulator", "/admin/oauth")):
+            if path.startswith(("/_emulator", "/admin/oauth")) or path.endswith("/graphql.json"):
                 return await call_next(request)
             token = auth._extract_token(request)
             grant = ctx.tokens.resolve(token)

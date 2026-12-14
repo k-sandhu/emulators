@@ -352,6 +352,38 @@ class Questrade(Provider):
         async def symbols(req: Request, sid: str | None = None) -> Record:
             return _select(ctx, req, sid)
 
+        @app.get("/v1/markets")
+        async def markets(req: Request) -> Record:
+            _owner(ctx, req, "read_md")
+            today = ctx.clock.now().astimezone(ZoneInfo("America/Toronto"))
+            while today.weekday() >= 5:
+                today += timedelta(days=1)
+
+            def at(hour: int, minute: int = 0) -> str:
+                return _stamp(today.replace(hour=hour, minute=minute, second=0, microsecond=0))
+
+            rows = []
+            for name in sorted({s["listingExchange"] for s in ctx.store["symbols"]}):
+                canadian = name == "TSX"
+                rows.append(
+                    {
+                        "name": name,
+                        "currency": CAD if canadian else USD,
+                        "tradingVenues": [name],
+                        "defaultTradingVenue": "AUTO",
+                        "primaryOrderRoutes": ["AUTO"],
+                        "secondaryOrderRoutes": [name, "AUTO"],
+                        "level1Feeds": [name],
+                        "level2Feeds": [],
+                        "extendedStartTime": at(7 if canadian else 4),
+                        "startTime": at(9, 30),
+                        "endTime": at(16),
+                        "extendedEndTime": at(17 if canadian else 20),
+                        "snapQuotesLimit": 0,
+                    }
+                )
+            return {"markets": rows}
+
         @app.get("/v1/markets/quotes")
         @app.get("/v1/markets/quotes/{sid}")
         async def quotes(req: Request, sid: str | None = None) -> Record:

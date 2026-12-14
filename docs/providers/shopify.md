@@ -101,6 +101,20 @@ Every webhook delivery includes:
 
 ## Known Gaps
 
-* GraphQL Admin API (`/admin/api/2024-10/graphql.json`) and Storefront API are not emulated; only Admin REST API (`2024-10`) is provided.
+* GraphQL coverage is limited to shop, product, products, productCreate and productUpdate. Storefront and other Admin GraphQL operations remain unsupported.
 * Multi-currency presentment prices (`price_set` / `shop_money` / `presentment_money`), Shopify Payments payout/dispute endpoints, FulfillmentOrder resource endpoints (`/fulfillment_orders.json`), and Metafields endpoints are omitted.
 * Bulk operations, gift cards, discount codes/price rules, and script tags/themes are not emulated.
+
+## Admin GraphQL
+
+Send a POST to `/admin/api/2026-10/graphql.json` with a query, optional variables and operationName.
+Use the same app or delegated credentials as REST. The [products query](https://shopify.dev/docs/api/admin-graphql/latest/queries/products)
+supports forward pagination with first and after. Product creation and update share REST
+records, permissions and webhook dispatch. The local MCP `admin_graphql` adapter sends the
+same HTTP requests. Its tool name is local pending a published hosted catalog.
+
+Set `PLAN` to `basic`, `advanced`, `shopify_plus` or `enterprise`. The [app and store GraphQL budget](https://shopify.dev/docs/apps/build/apis/graphql-admin/rate-limits)
+is separate from REST. The local estimator uses one point for shop or product, ten for a
+mutation, and two plus requested nodes for a product connection. Unused nodes are refunded.
+Field-specific costs, plan-specific product variant limits and version fall-forward behavior
+are outside this subset. The API version in the path does not select a different schema.

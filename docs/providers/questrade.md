@@ -84,3 +84,11 @@ The module implements the refresh-token path only. No interactive consent, order
 executions, streaming quotes, options, rate limits or entitlement delays. Symbol details and
 activity types are partial. Buying power and maintenance excess equal available cash.
 Start-of-day balances are seed snapshots and do not roll over automatically.
+
+## Account and market data budgets
+
+The [markets operation](https://www.questrade.com/api/documentation/rest-operations/market-calls/markets)
+lists the synthetic TSX and NYSE venues with Toronto-local session times. Weekends roll
+forward to Monday. Holidays, exchange-specific exceptions and paid data feeds remain
+unmodeled. Use [the standard profile](../howto/rate-limits.md) for separate per-second
+and per-hour account and market-data windows.

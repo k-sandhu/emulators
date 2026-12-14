@@ -199,6 +199,8 @@ class EmulatorHub:
                 ctx.settings.update(self._settings[provider_name])
                 ctx.journal.clear()
                 ctx.faults.clear()
+                if ctx.usage:
+                    ctx.usage.reset()
 
     def context(self, name: str) -> ProviderContext:
         return self.contexts[name]

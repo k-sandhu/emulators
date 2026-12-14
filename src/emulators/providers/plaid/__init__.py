@@ -16,6 +16,7 @@ from emulators.core.clock import isoformat_z
 from emulators.core.ids import stable_hash
 from emulators.core.provider import Provider, ProviderContext
 from emulators.core.store import Record
+from emulators.core.usage import Budget
 
 from .ledger import amount, change, execute, fail, ledger_for, parse_date, seed, transaction
 
@@ -331,6 +332,25 @@ class Plaid(Provider):
         @api.post("/accounts/balance/get")
         async def accounts(request: Request, body: dict[str, Any]) -> Record:
             item, ledger = lookup(request)
+            plan = getattr(request.state, "usage_plan", None)
+            if (
+                ctx.usage
+                and plan in ("production", "sandbox")
+                and request.url.path.endswith("/accounts/balance/get")
+            ):
+                minute, hour = (5, 30) if plan == "production" else (25, 1500)
+                limits = [
+                    (("balance", item["item_id"], duration), Budget(limit=count, seconds=duration))
+                    for duration, count in ((60, minute), (3600, hour))
+                ]
+                if ctx.usage.reserve(limits, request.scope):
+                    raise fail(
+                        ctx,
+                        "BALANCE_LIMIT",
+                        "Balance request limit exceeded for this Item.",
+                        "RATE_LIMIT_EXCEEDED",
+                        429,
+                    )
             return response(item=item, accounts=_accounts(ctx, ledger, _options(ctx, body)))
 
         @api.post("/transactions/sync")

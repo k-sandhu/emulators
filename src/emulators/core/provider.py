@@ -30,6 +30,7 @@ from emulators.core.webhooks import WebhookDispatcher
 
 if TYPE_CHECKING:
     from emulators.core.hub import EmulatorHub
+    from emulators.core.usage import Usage
     from emulators.world.model import World
 
 ActionHandler = Callable[["ProviderContext", dict[str, Any]], Awaitable[Any] | Any]
@@ -57,6 +58,7 @@ class ProviderContext:
     last_host_mode: bool = False
     last_proto: str = "https"
     last_port: str = ""
+    usage: Usage | None = None
 
     @property
     def signing_key(self) -> SigningKey:

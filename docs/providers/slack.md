@@ -108,7 +108,7 @@ returns `access_token` + RS256 `id_token` (verify with `/openid/connect/keys`),
   `metadata`, `profile`, `files`) are accepted JSON-encoded in form bodies or native in JSON.
 * HTTP 200 with `{"ok": true, ...}` or `{"ok": false, "error": "..."}`; unknown methods are
   `unknown_method`. A JSON POST without `charset` gets `warning: missing_charset` like Slack.
-  Only injected rate limits use HTTP 429 (`{"ok": false, "error": "ratelimited"}` + `Retry-After`;
+  Injected and configured rate limits use HTTP 429 (`{"ok": false, "error": "ratelimited"}` + `Retry-After`;
   create one with `POST /_emulator/faults`).
 * Cursor pagination: `limit` + `cursor`, `response_metadata.next_cursor` (`""` on the last page;
   cursors are base64 `team:<id>`, `user:<id>`, `next_ts:<ts>`...). Bad cursor: `invalid_cursor`;
@@ -300,7 +300,7 @@ bot). `response_url`s (`https://hooks.slack.com/commands|actions/T/<n>/<secret>`
 
 * No RTM, `admin.*`, canvases, lists, calls,
   workflows, `conversations.inviteShared`/Connect invites, Enterprise Grid, `oauth.access` v1.
-* No built-in rate limiting (inject 429s with `/_emulator/faults`).
+* [Usage plans](../howto/rate-limits.md) apply to history and replies only. Other methods use injected 429s.
 * Retry delays are compressed for local tests; Slack's minute-scale retry schedule, delayed events,
   and automatic subscription disabling are not simulated.
 * Avatar and emoji image URLs (`secure.gravatar.com`, `emoji.slack-edge.com`, `a.slack-edge.com`)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -49,6 +50,18 @@ def authenticate(ctx: ProviderContext, request: Request) -> Record:
     account = ctx.store.collection("accounts").first(owner=owner)
     if not account:
         raise error(401, "unauthorized.")
+    if (
+        getattr(request.state, "usage_plan", None) == "basic"
+        and request.query_params.get("feed") == "sip"
+        and "/v2/stocks/" in request.url.path
+    ):
+        end = request.query_params.get("end")
+        if (
+            request.url.path.endswith("/latest")
+            or not end
+            or instant(end) > ctx.clock.now() - timedelta(minutes=15)
+        ):
+            raise error(403, "subscription does not permit querying recent SIP data")
     return account
 
 

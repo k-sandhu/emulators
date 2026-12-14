@@ -117,6 +117,17 @@ class McpServerSpec:
     prompts: list[McpPrompt] = field(default_factory=list)
     instructions: str = ""
 
+    @property
+    def verification_scope(self) -> str:
+        """A catalog reference alone does not verify every hosted tool."""
+        if not self.matches_official:
+            return "custom"
+        return (
+            "pinned-tool-definitions"
+            if self.official_status == "official-local-mirror"
+            else "selected-operations"
+        )
+
     def metadata(self) -> dict[str, Any]:
         return {
             "provider": self.provider,
@@ -124,6 +135,7 @@ class McpServerSpec:
             "serverVersion": self.server_version,
             "matchesOfficial": self.matches_official,
             "officialStatus": self.official_status,
+            "verificationScope": self.verification_scope,
             "officialReference": self.official_reference,
             "officialNotes": self.official_notes,
             "toolCount": len(self.tools),
@@ -437,6 +449,7 @@ class McpServer:
                     "provider": self.spec.provider,
                     "matchesOfficial": self.spec.matches_official,
                     "officialStatus": self.spec.official_status,
+                    "verificationScope": self.spec.verification_scope,
                     "officialReference": self.spec.official_reference,
                 },
             }

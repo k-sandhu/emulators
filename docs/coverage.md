@@ -4,7 +4,7 @@ Complete catalog of every emulated enterprise API, protocol server, and native M
 (MCP `2025-03-26`) server included in this repository.
 
 - **Emulated systems:** 55 providers (all seeded deterministically from one shared synthetic organization)
-- **Native MCP servers:** 55 servers exposing **781 tools** over Streamable HTTP, SSE (`https://mcp.<provider>.emulators.local/mcp`), and stdio
+- **Native MCP servers:** 55 servers exposing **782 tools** over Streamable HTTP, SSE (`https://mcp.<provider>.emulators.local/mcp`), and stdio
 - **Official MCP parity:** 23 `official-matched` / `official-local-mirror`, 32 `custom-full`
 - **Pinned upstream Node MCP sidecars:** `notion`, `xero`, `twilio` (see [docs/providers/mcp.md](providers/mcp.md))
 
@@ -81,7 +81,7 @@ Sales CRM, omnichannel SMS/voice/WhatsApp/Messenger, and e-commerce storefront/o
 | `hubspot` — HubSpot CRM | 44113 | `api.hubapi.com`, `app.hubspot.com`, `api.hubspot.com` | `mcp.hubspot.emulators.local` | `official-matched` (10) | [hubspot.md](providers/hubspot.md) |
 | `twilio` — Twilio | 44108 | `api.twilio.com`, `messaging.twilio.com`, `verify.twilio.com` (+4) | `mcp.twilio.emulators.local` | `official-local-mirror` (197) | [twilio.md](providers/twilio.md) |
 | `meta` — Meta (WhatsApp + Messenger) | 44109 | `graph.facebook.com`, `www.facebook.com`, `facebook.com` (+4) | `mcp.meta.emulators.local` | `custom-full` (6) | [meta.md](providers/meta.md) |
-| `shopify` — Shopify Admin API | 44159 | `halcyonadvisory.myshopify.com`, `*.myshopify.com` | `mcp.shopify.emulators.local` | `official-matched` (12) | [shopify.md](providers/shopify.md) |
+| `shopify` — Shopify Admin API | 44159 | `halcyonadvisory.myshopify.com`, `*.myshopify.com` | `mcp.shopify.emulators.local` | `official-matched` (13) | [shopify.md](providers/shopify.md) |
 
 ### Payments, Accounting & Financial Services
 

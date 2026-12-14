@@ -97,3 +97,8 @@ Registered at `/_emulator/mcp` (and `emulators mcp figma`) with `matches_officia
 ## Compatibility notes
 
 Team webhooks include context, context_id and plan_api_id. Canvas nodes include prototypeDevice. At the depth boundary, containers retain an empty children array. The native design context tool returns node metadata without generating component code.
+
+## Limit scenarios
+
+See the [usage profile table](../howto/rate-limits.md) for the optional `USAGE_PLAN`
+settings, supported operations and assumptions for this provider.

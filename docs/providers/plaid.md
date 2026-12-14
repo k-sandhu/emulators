@@ -88,3 +88,8 @@ using `uv run --frozen --with plaid-python==48.2.0 python -m pytest -q tests/sdk
 ## Compatibility notes
 
 Balances include nullable margin loan amounts. Sync returns the location and payment metadata fields even where the synthetic transaction has no value. Unavailable security attributes are null.
+
+## Limit scenarios
+
+See the [usage profile table](../howto/rate-limits.md) for the optional `USAGE_PLAN`
+settings, supported operations and assumptions for this provider.
