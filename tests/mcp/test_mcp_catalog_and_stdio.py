@@ -232,19 +232,7 @@ async def test_remote_https_mcp_streamable_http_sse_and_auth() -> None:
         me_data = json.loads(me_result["content"][0]["text"])
         assert me_data["email"] == "arjun.mehta@halcyonadvisory.example"
 
-        # 4. Legacy SSE endpoint handshake (GET /sse with Accept: text/event-stream)
-        sse_resp = await client.get(
-            "/sse",
-            headers={
-                "Host": "mcp.filesystem.emulators.local",
-                "Accept": "text/event-stream",
-            },
-        )
-        assert sse_resp.status_code == 200
-        assert sse_resp.headers["content-type"].startswith("text/event-stream")
-        assert "event: endpoint" in sse_resp.text
-        assert "session_id=" in sse_resp.text
-
+        # A persistent legacy stream needs a live connection (see test_mcp_wire.py).
         # 5. Plain GET metadata discovery on mcp.<provider>.emulators.local
         meta_resp = await client.get(
             "/mcp",

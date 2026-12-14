@@ -12,6 +12,7 @@ from datetime import timedelta
 from typing import Any
 from urllib.parse import quote
 
+from emulators.mcp.mirrors import mirror_tools, notion, twilio
 from emulators.mcp.protocol import (
     McpCallContext,
     McpPrompt,
@@ -20,6 +21,7 @@ from emulators.mcp.protocol import (
     McpServerSpec,
     McpTool,
 )
+from emulators.mcp.servers._tools import alias, tool
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -63,12 +65,6 @@ def _to_adf(value: str | dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _to_notion_rich_text(value: str | list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if isinstance(value, list):
-        return value
-    return [{"type": "text", "text": {"content": str(value)}}]
-
-
 # ---------------------------------------------------------------------------
 # 1. Slack (official-matched)
 # ---------------------------------------------------------------------------
@@ -76,6 +72,8 @@ def _to_notion_rich_text(value: str | list[dict[str, Any]]) -> list[dict[str, An
 
 async def _slack_token(call: McpCallContext) -> str:
     """Resolve a Slack user token (supports both bot-compatible methods and search.messages)."""
+    if call.access_token:
+        return call.access_token
     if call.user:
         cache_key = f"slack:user:{call.user}"
         if cache_key in call._cached_tokens:
@@ -426,168 +424,8 @@ SLACK_SPEC = McpServerSpec(
 NOTION_VERSION = "2026-03-11"
 
 
-async def _notion_headers(call: McpCallContext) -> dict[str, str]:
-    if call.user:
-        tok = await call.bearer_token(user=call.user, app_only=False, host="api.notion.com")
-    else:
-        tok = str(_creds(call).get("internal_token", ""))
-    return {
-        "Authorization": f"Bearer {tok}",
-        "Notion-Version": NOTION_VERSION,
-    }
-
-
-async def _notion_get_self(call: McpCallContext, _args: dict[str, Any]) -> Any:
-    return await call.api_json(
-        "GET", "/v1/users/me", host="api.notion.com", headers=await _notion_headers(call)
-    )
-
-
-async def _notion_post_search(call: McpCallContext, args: dict[str, Any]) -> Any:
-    body: dict[str, Any] = {}
-    for key in ("query", "filter", "sort", "start_cursor", "page_size"):
-        if args.get(key) is not None:
-            body[key] = args[key]
-    return await call.api_json(
-        "POST",
-        "/v1/search",
-        host="api.notion.com",
-        json_body=body,
-        headers=await _notion_headers(call),
-    )
-
-
-async def _notion_retrieve_page(call: McpCallContext, args: dict[str, Any]) -> Any:
-    pid = quote(str(args["page_id"]), safe="")
-    return await call.api_json(
-        "GET",
-        f"/v1/pages/{pid}",
-        host="api.notion.com",
-        headers=await _notion_headers(call),
-    )
-
-
-async def _notion_patch_page(call: McpCallContext, args: dict[str, Any]) -> Any:
-    pid = quote(str(args["page_id"]), safe="")
-    body = {k: args[k] for k in ("properties", "icon", "cover", "archived", "in_trash") if k in args}
-    return await call.api_json(
-        "PATCH",
-        f"/v1/pages/{pid}",
-        host="api.notion.com",
-        json_body=body,
-        headers=await _notion_headers(call),
-    )
-
-
-async def _notion_post_page(call: McpCallContext, args: dict[str, Any]) -> Any:
-    headers = await _notion_headers(call)
-    parent = dict(args["parent"])
-    if "database_id" in parent and "data_source_id" not in parent:
-        db = await call.api_json(
-            "GET",
-            f"/v1/databases/{quote(str(parent['database_id']), safe='')}",
-            host="api.notion.com",
-            headers=headers,
-        )
-        sources = db.get("data_sources") or []
-        if sources:
-            parent = {"data_source_id": sources[0]["id"]}
-    body: dict[str, Any] = {"parent": parent, "properties": args["properties"]}
-    for key in ("children", "icon", "cover"):
-        if args.get(key) is not None:
-            body[key] = args[key]
-    return await call.api_json(
-        "POST",
-        "/v1/pages",
-        host="api.notion.com",
-        json_body=body,
-        headers=headers,
-    )
-
-
-async def _notion_get_block_children(call: McpCallContext, args: dict[str, Any]) -> Any:
-    bid = quote(str(args["block_id"]), safe="")
-    return await call.api_json(
-        "GET",
-        f"/v1/blocks/{bid}/children",
-        host="api.notion.com",
-        params={"start_cursor": args.get("start_cursor"), "page_size": args.get("page_size")},
-        headers=await _notion_headers(call),
-    )
-
-
-async def _notion_patch_block_children(call: McpCallContext, args: dict[str, Any]) -> Any:
-    bid = quote(str(args["block_id"]), safe="")
-    body: dict[str, Any] = {"children": args["children"]}
-    if args.get("after"):
-        body["after"] = args["after"]
-    return await call.api_json(
-        "PATCH",
-        f"/v1/blocks/{bid}/children",
-        host="api.notion.com",
-        json_body=body,
-        headers=await _notion_headers(call),
-    )
-
-
-async def _notion_retrieve_database(call: McpCallContext, args: dict[str, Any]) -> Any:
-    did = quote(str(args["database_id"]), safe="")
-    return await call.api_json(
-        "GET",
-        f"/v1/databases/{did}",
-        host="api.notion.com",
-        headers=await _notion_headers(call),
-    )
-
-
-async def _notion_post_database_query(call: McpCallContext, args: dict[str, Any]) -> Any:
-    """Query a Notion database or data source using Notion-Version 2026-03-11."""
-    headers = await _notion_headers(call)
-    target_id = str(args.get("data_source_id") or args.get("database_id") or "")
-    if not target_id:
-        raise ValueError("Provide database_id or data_source_id.")
-    source_id = target_id
-    if not args.get("data_source_id"):
-        resp = await call.request(
-            "GET",
-            f"/v1/databases/{quote(target_id, safe='')}",
-            host="api.notion.com",
-            headers=headers,
-        )
-        if resp.status_code == 200:
-            sources = resp.json().get("data_sources") or []
-            if sources:
-                source_id = sources[0]["id"]
-    body: dict[str, Any] = {}
-    for key in ("filter", "sorts", "start_cursor", "page_size", "filter_properties"):
-        if args.get(key) is not None:
-            body[key] = args[key]
-    return await call.api_json(
-        "POST",
-        f"/v1/data_sources/{quote(source_id, safe='')}/query",
-        host="api.notion.com",
-        json_body=body,
-        headers=headers,
-    )
-
-
-async def _notion_create_comment(call: McpCallContext, args: dict[str, Any]) -> Any:
-    body: dict[str, Any] = {"rich_text": _to_notion_rich_text(args["rich_text"])}
-    if args.get("parent") is not None:
-        body["parent"] = args["parent"]
-    if args.get("discussion_id"):
-        body["discussion_id"] = args["discussion_id"]
-    return await call.api_json(
-        "POST",
-        "/v1/comments",
-        host="api.notion.com",
-        json_body=body,
-        headers=await _notion_headers(call),
-    )
-
-
 async def _notion_workspace_resource(call: McpCallContext) -> str:
-    data = await _notion_post_search(call, {"page_size": 25})
+    data = await notion("API-post-search", call, {"page_size": 25})
     items = [{"id": r["id"], "object": r.get("object"), "url": r.get("url")} for r in data.get("results", [])]
     return _json_text({"notion_version": NOTION_VERSION, "results": items})
 
@@ -612,143 +450,7 @@ NOTION_SPEC = McpServerSpec(
         "using Notion-Version 2026-03-11 and the seeded internal integration token."
     ),
     instructions="Use Notion API-* tools to search, read, update, and comment on Halcyon workspace pages.",
-    tools=[
-        McpTool(
-            name="API-get-self",
-            description="Retrieve the authenticated Notion integration bot user.",
-            input_schema={"type": "object", "properties": {}},
-            handler=_notion_get_self,
-        ),
-        McpTool(
-            name="API-post-search",
-            description="Search Notion pages and data sources by title.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string"},
-                    "filter": {"type": "object"},
-                    "sort": {"type": "object"},
-                    "start_cursor": {"type": "string"},
-                    "page_size": {"type": "integer"},
-                },
-            },
-            handler=_notion_post_search,
-        ),
-        McpTool(
-            name="API-retrieve-a-page",
-            description="Retrieve a Notion page by UUID.",
-            input_schema={
-                "type": "object",
-                "properties": {"page_id": {"type": "string"}},
-                "required": ["page_id"],
-            },
-            handler=_notion_retrieve_page,
-        ),
-        McpTool(
-            name="API-patch-page",
-            description="Update properties, icon, cover, or archive status of a Notion page.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "page_id": {"type": "string"},
-                    "properties": {"type": "object"},
-                    "icon": {"type": "object"},
-                    "cover": {"type": "object"},
-                    "archived": {"type": "boolean"},
-                    "in_trash": {"type": "boolean"},
-                },
-                "required": ["page_id"],
-            },
-            handler=_notion_patch_page,
-        ),
-        McpTool(
-            name="API-post-page",
-            description="Create a new Notion page under a parent page, database, or data source.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "parent": {"type": "object"},
-                    "properties": {"type": "object"},
-                    "children": {"type": "array"},
-                    "icon": {"type": "object"},
-                    "cover": {"type": "object"},
-                },
-                "required": ["parent", "properties"],
-            },
-            handler=_notion_post_page,
-        ),
-        McpTool(
-            name="API-get-block-children",
-            description="Retrieve child blocks of a Notion page or block.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "block_id": {"type": "string"},
-                    "start_cursor": {"type": "string"},
-                    "page_size": {"type": "integer"},
-                },
-                "required": ["block_id"],
-            },
-            handler=_notion_get_block_children,
-        ),
-        McpTool(
-            name="API-patch-block-children",
-            description="Append child blocks to a Notion page or block.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "block_id": {"type": "string"},
-                    "children": {"type": "array"},
-                    "after": {"type": "string"},
-                },
-                "required": ["block_id", "children"],
-            },
-            handler=_notion_patch_block_children,
-        ),
-        McpTool(
-            name="API-retrieve-a-database",
-            description="Retrieve a Notion database container and its data sources.",
-            input_schema={
-                "type": "object",
-                "properties": {"database_id": {"type": "string"}},
-                "required": ["database_id"],
-            },
-            handler=_notion_retrieve_database,
-        ),
-        McpTool(
-            name="API-post-database-query",
-            description="Query rows in a Notion database (resolving its data source under 2026-03-11).",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "database_id": {"type": "string"},
-                    "data_source_id": {"type": "string"},
-                    "filter": {"type": "object"},
-                    "sorts": {"type": "array"},
-                    "start_cursor": {"type": "string"},
-                    "page_size": {"type": "integer"},
-                    "filter_properties": {"type": "array"},
-                },
-            },
-            handler=_notion_post_database_query,
-        ),
-        McpTool(
-            name="API-create-a-comment",
-            description="Create a comment on a Notion page or reply to an existing discussion.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "parent": {"type": "object", "description": "e.g. {'page_id': '...'}"},
-                    "discussion_id": {"type": "string"},
-                    "rich_text": {
-                        "description": "Notion rich_text array or plain text string.",
-                    },
-                },
-                "required": ["rich_text"],
-            },
-            handler=_notion_create_comment,
-        ),
-    ],
+    tools=mirror_tools("notion", notion),
     resources=[
         McpResource(
             uri="emulators://notion/workspace",
@@ -786,7 +488,7 @@ async def _atlassian_request(
     params: dict[str, Any] | None = None,
     json_body: Any = None,
 ) -> Any:
-    if call.user:
+    if call.user or call.access_token:
         return await call.api_json(
             method,
             path,
@@ -838,6 +540,8 @@ async def _atl_search_jira_jql(call: McpCallContext, args: dict[str, Any]) -> An
 
 
 async def _atl_get_jira_issue(call: McpCallContext, args: dict[str, Any]) -> Any:
+    if args["cloudId"] != _creds(call)["cloud_id"]:
+        raise ValueError("Unknown Atlassian cloud.")
     key = quote(str(args["issueIdOrKey"]), safe="")
     params = (
         {"fields": ",".join(args["fields"])}
@@ -1004,10 +708,11 @@ ATLASSIAN_SPEC = McpServerSpec(
             input_schema={
                 "type": "object",
                 "properties": {
+                    "cloudId": {"type": "string"},
                     "issueIdOrKey": {"type": "string"},
                     "fields": {"type": "array", "items": {"type": "string"}},
                 },
-                "required": ["issueIdOrKey"],
+                "required": ["cloudId", "issueIdOrKey"],
             },
             handler=_atl_get_jira_issue,
         ),
@@ -1134,7 +839,7 @@ ATLASSIAN_SPEC = McpServerSpec(
 
 
 async def _asana_headers(call: McpCallContext) -> dict[str, str]:
-    if call.user:
+    if call.user or call.access_token:
         tok = await call.bearer_token(user=call.user, app_only=False, host="app.asana.com")
     else:
         tok = "asana-dev-p018"
@@ -1547,139 +1252,10 @@ ASANA_SPEC = McpServerSpec(
 # ---------------------------------------------------------------------------
 
 
-def _twilio_auth(call: McpCallContext) -> tuple[str, tuple[str, str], str]:
-    creds = _creds(call)
-    account_sid = str(creds["account_sid"])
-    auth_token = str(creds["auth_token"])
-    from_number = str(creds.get("from_number", "+14165550188"))
-    return account_sid, (account_sid, auth_token), from_number
-
-
-async def _twilio_list_message(call: McpCallContext, args: dict[str, Any]) -> Any:
-    default_sid, auth, _ = _twilio_auth(call)
-    sid = quote(str(args.get("AccountSid") or default_sid), safe="")
-    return await call.api_json(
-        "GET",
-        f"/2010-04-01/Accounts/{sid}/Messages.json",
-        host="api.twilio.com",
-        params={
-            "To": args.get("To"),
-            "From": args.get("From"),
-            "DateSent": args.get("DateSent"),
-            "PageSize": args.get("PageSize", 50),
-        },
-        auth=auth,
-    )
-
-
-async def _twilio_create_message(call: McpCallContext, args: dict[str, Any]) -> Any:
-    default_sid, auth, from_number = _twilio_auth(call)
-    sid = quote(str(args.get("AccountSid") or default_sid), safe="")
-    form: dict[str, Any] = {"To": args["To"]}
-    if args.get("From"):
-        form["From"] = args["From"]
-    elif args.get("MessagingServiceSid"):
-        form["MessagingServiceSid"] = args["MessagingServiceSid"]
-    else:
-        form["From"] = from_number
-    for key in ("Body", "MediaUrl", "StatusCallback"):
-        if args.get(key) is not None:
-            form[key] = args[key]
-    return await call.api_json(
-        "POST",
-        f"/2010-04-01/Accounts/{sid}/Messages.json",
-        host="api.twilio.com",
-        data=form,
-        auth=auth,
-    )
-
-
-async def _twilio_fetch_message(call: McpCallContext, args: dict[str, Any]) -> Any:
-    default_sid, auth, _ = _twilio_auth(call)
-    account_sid = quote(str(args.get("AccountSid") or default_sid), safe="")
-    msg_sid = quote(str(args["Sid"]), safe="")
-    return await call.api_json(
-        "GET",
-        f"/2010-04-01/Accounts/{account_sid}/Messages/{msg_sid}.json",
-        host="api.twilio.com",
-        auth=auth,
-    )
-
-
-async def _twilio_list_call(call: McpCallContext, args: dict[str, Any]) -> Any:
-    default_sid, auth, _ = _twilio_auth(call)
-    sid = quote(str(args.get("AccountSid") or default_sid), safe="")
-    return await call.api_json(
-        "GET",
-        f"/2010-04-01/Accounts/{sid}/Calls.json",
-        host="api.twilio.com",
-        params={
-            "To": args.get("To"),
-            "From": args.get("From"),
-            "Status": args.get("Status"),
-            "PageSize": args.get("PageSize", 50),
-        },
-        auth=auth,
-    )
-
-
-async def _twilio_create_call(call: McpCallContext, args: dict[str, Any]) -> Any:
-    default_sid, auth, from_number = _twilio_auth(call)
-    sid = quote(str(args.get("AccountSid") or default_sid), safe="")
-    form: dict[str, Any] = {
-        "To": args["To"],
-        "From": args.get("From") or from_number,
-    }
-    if args.get("Url"):
-        form["Url"] = args["Url"]
-    elif args.get("Twiml"):
-        form["Twiml"] = args["Twiml"]
-    elif args.get("ApplicationSid"):
-        form["ApplicationSid"] = args["ApplicationSid"]
-    else:
-        form["Twiml"] = "<Response><Say>Hello from Halcyon Advisory Group.</Say></Response>"
-    for key in ("Record", "StatusCallback"):
-        if args.get(key) is not None:
-            form[key] = args[key]
-    return await call.api_json(
-        "POST",
-        f"/2010-04-01/Accounts/{sid}/Calls.json",
-        host="api.twilio.com",
-        data=form,
-        auth=auth,
-    )
-
-
-async def _twilio_list_incoming_phone_number(call: McpCallContext, args: dict[str, Any]) -> Any:
-    default_sid, auth, _ = _twilio_auth(call)
-    sid = quote(str(args.get("AccountSid") or default_sid), safe="")
-    return await call.api_json(
-        "GET",
-        f"/2010-04-01/Accounts/{sid}/IncomingPhoneNumbers.json",
-        host="api.twilio.com",
-        params={
-            "PhoneNumber": args.get("PhoneNumber"),
-            "FriendlyName": args.get("FriendlyName"),
-            "PageSize": args.get("PageSize", 50),
-        },
-        auth=auth,
-    )
-
-
-async def _twilio_fetch_account(call: McpCallContext, args: dict[str, Any]) -> Any:
-    default_sid, auth, _ = _twilio_auth(call)
-    sid = quote(str(args.get("Sid") or default_sid), safe="")
-    return await call.api_json(
-        "GET",
-        f"/2010-04-01/Accounts/{sid}.json",
-        host="api.twilio.com",
-        auth=auth,
-    )
-
-
 async def _twilio_account_resource(call: McpCallContext) -> str:
-    account = await _twilio_fetch_account(call, {})
-    numbers = await _twilio_list_incoming_phone_number(call, {})
+    sid = _creds(call)["account_sid"]
+    account = await twilio("FetchAccount", call, {"Sid": sid})
+    numbers = await twilio("ListIncomingPhoneNumber", call, {"AccountSid": sid})
     return _json_text(
         {
             "account": {
@@ -1716,113 +1292,7 @@ TWILIO_SPEC = McpServerSpec(
         "calling the emulated Twilio 2010-04-01 REST API with HTTP Basic auth and form encoding."
     ),
     instructions="Use TwilioApiV2010--* tools to inspect and send SMS, voice calls, numbers, and account details.",
-    tools=[
-        McpTool(
-            name="TwilioApiV2010--ListMessage",
-            description="List SMS/MMS/WhatsApp messages for the Twilio account.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "AccountSid": {"type": "string"},
-                    "To": {"type": "string"},
-                    "From": {"type": "string"},
-                    "DateSent": {"type": "string"},
-                    "PageSize": {"type": "integer"},
-                },
-            },
-            handler=_twilio_list_message,
-        ),
-        McpTool(
-            name="TwilioApiV2010--CreateMessage",
-            description="Send an SMS, MMS, or WhatsApp message via Twilio.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "AccountSid": {"type": "string"},
-                    "To": {"type": "string"},
-                    "From": {"type": "string"},
-                    "MessagingServiceSid": {"type": "string"},
-                    "Body": {"type": "string"},
-                    "MediaUrl": {"type": "string"},
-                    "StatusCallback": {"type": "string"},
-                },
-                "required": ["To"],
-            },
-            handler=_twilio_create_message,
-        ),
-        McpTool(
-            name="TwilioApiV2010--FetchMessage",
-            description="Fetch a single Twilio message by its SID.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "AccountSid": {"type": "string"},
-                    "Sid": {"type": "string"},
-                },
-                "required": ["Sid"],
-            },
-            handler=_twilio_fetch_message,
-        ),
-        McpTool(
-            name="TwilioApiV2010--ListCall",
-            description="List voice calls for the Twilio account.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "AccountSid": {"type": "string"},
-                    "To": {"type": "string"},
-                    "From": {"type": "string"},
-                    "Status": {"type": "string"},
-                    "PageSize": {"type": "integer"},
-                },
-            },
-            handler=_twilio_list_call,
-        ),
-        McpTool(
-            name="TwilioApiV2010--CreateCall",
-            description="Place an outbound voice call via Twilio.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "AccountSid": {"type": "string"},
-                    "To": {"type": "string"},
-                    "From": {"type": "string"},
-                    "Url": {"type": "string"},
-                    "Twiml": {"type": "string"},
-                    "ApplicationSid": {"type": "string"},
-                    "Record": {"type": "boolean"},
-                    "StatusCallback": {"type": "string"},
-                },
-                "required": ["To"],
-            },
-            handler=_twilio_create_call,
-        ),
-        McpTool(
-            name="TwilioApiV2010--ListIncomingPhoneNumber",
-            description="List incoming phone numbers owned by the Twilio account.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "AccountSid": {"type": "string"},
-                    "PhoneNumber": {"type": "string"},
-                    "FriendlyName": {"type": "string"},
-                    "PageSize": {"type": "integer"},
-                },
-            },
-            handler=_twilio_list_incoming_phone_number,
-        ),
-        McpTool(
-            name="TwilioApiV2010--FetchAccount",
-            description="Fetch Twilio account metadata by SID.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "Sid": {"type": "string"},
-                },
-            },
-            handler=_twilio_fetch_account,
-        ),
-    ],
+    tools=mirror_tools("twilio", twilio),
     resources=[
         McpResource(
             uri="emulators://twilio/account-summary",
@@ -3158,6 +2628,83 @@ META_SPEC = McpServerSpec(
 # ---------------------------------------------------------------------------
 # Auto-discovered SPECS export
 # ---------------------------------------------------------------------------
+
+
+async def _atl_resources(call: McpCallContext, _args: dict[str, Any]) -> Any:
+    return await _atlassian_request(call, "GET", "/oauth/token/accessible-resources")
+
+
+async def _slack_upload_url(call: McpCallContext, args: dict[str, Any]) -> Any:
+    return await _slack_call(call, "GET", "files.getUploadURLExternal", params=args)
+
+
+async def _slack_finish_upload(call: McpCallContext, args: dict[str, Any]) -> Any:
+    return await _slack_call(call, "POST", "files.completeUploadExternal", json_body=args)
+
+
+async def _search_objects(call: McpCallContext, args: dict[str, Any]) -> Any:
+    return await _asana_search_tasks(call, {**args, "text": args["query"]})
+
+
+ATLASSIAN_SPEC.tools.append(
+    tool("getAccessibleAtlassianResources", "Discover accessible sites and cloud IDs.", _atl_resources, {})
+)
+ASANA_SPEC.tools.extend(
+    [
+        alias(ASANA_SPEC, "asana_get_task", "get_task"),
+        alias(ASANA_SPEC, "asana_get_project_tasks", "get_tasks"),
+        alias(ASANA_SPEC, "asana_create_task", "create_task"),
+        alias(ASANA_SPEC, "asana_update_task", "update_task"),
+        tool(
+            "search_objects",
+            "Search visible Asana tasks by text.",
+            _search_objects,
+            {
+                "query": {"type": "string"},
+                "workspace_gid": {"type": "string"},
+                "limit": {"type": "integer"},
+                "object_type": {"const": "task"},
+            },
+            "query",
+        ),
+    ]
+)
+SLACK_SPEC.tools.extend(
+    [
+        alias(SLACK_SPEC, "slack_post_message", "slack_send_message"),
+        tool(
+            "slack_get_file_upload_url",
+            "Start an external Slack upload.",
+            _slack_upload_url,
+            {
+                "filename": {"type": "string"},
+                "length": {"type": "integer", "minimum": 0},
+                "alt_txt": {"type": "string"},
+            },
+            "filename",
+            "length",
+        ),
+        tool(
+            "slack_complete_file_upload",
+            "Finalize an external Slack upload.",
+            _slack_finish_upload,
+            {
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["id"],
+                        "properties": {"id": {"type": "string"}, "title": {"type": "string"}},
+                    },
+                },
+                "channel_id": {"type": "string"},
+                "initial_comment": {"type": "string"},
+                "thread_ts": {"type": "string"},
+            },
+            "files",
+        ),
+    ]
+)
 
 SPECS: dict[str, McpServerSpec] = {
     "slack": SLACK_SPEC,

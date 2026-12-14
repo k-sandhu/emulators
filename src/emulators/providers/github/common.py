@@ -597,6 +597,7 @@ def serialize_org(request: Request | None, ctx: ProviderContext, org: Record) ->
     )
     return {
         **serialize_org_summary(request, ctx, org),
+        "archived_at": org.get("archived_at"),
         "description": org["description"],
         "name": org["name"],
         "company": None,
@@ -623,7 +624,7 @@ def owner_summary(
     if owner_type == "Organization":
         org = ctx.store["orgs"].get(owner_login.lower())
         if org is not None:
-            return serialize_org_summary(request, ctx, org)
+            return serialize_user_summary(request, ctx, {**org, "type": "Organization"})
     user = find_user(ctx, owner_login)
     if user is not None:
         return serialize_user_summary(request, ctx, user)
@@ -634,6 +635,46 @@ def owner_summary(
         "type": owner_type,
         "site_admin": False,
     }
+
+
+REPO_LINKS = {
+    "archive_url": "{archive_format}{/ref}",
+    "assignees_url": "assignees{/user}",
+    "blobs_url": "git/blobs{/sha}",
+    "branches_url": "branches{/branch}",
+    "collaborators_url": "collaborators{/collaborator}",
+    "comments_url": "comments{/number}",
+    "commits_url": "commits{/sha}",
+    "compare_url": "compare/{base}...{head}",
+    "contents_url": "contents/{+path}",
+    "contributors_url": "contributors",
+    "deployments_url": "deployments",
+    "downloads_url": "downloads",
+    "events_url": "events",
+    "forks_url": "forks",
+    "git_commits_url": "git/commits{/sha}",
+    "git_refs_url": "git/refs{/sha}",
+    "git_tags_url": "git/tags{/sha}",
+    "issue_comment_url": "issues/comments{/number}",
+    "issue_events_url": "issues/events{/number}",
+    "issues_url": "issues{/number}",
+    "keys_url": "keys{/key_id}",
+    "labels_url": "labels{/name}",
+    "languages_url": "languages",
+    "merges_url": "merges",
+    "milestones_url": "milestones{/number}",
+    "notifications_url": "notifications{?since,all,participating}",
+    "pulls_url": "pulls{/number}",
+    "releases_url": "releases{/id}",
+    "stargazers_url": "stargazers",
+    "statuses_url": "statuses/{sha}",
+    "subscribers_url": "subscribers",
+    "subscription_url": "subscription",
+    "tags_url": "tags",
+    "teams_url": "teams",
+    "trees_url": "git/trees{/sha}",
+    "hooks_url": "hooks",
+}
 
 
 def serialize_repo(
@@ -666,16 +707,12 @@ def serialize_repo(
         "description": repo.get("description"),
         "fork": False,
         "url": api_url(request, ctx, f"/repos/{full_name}"),
-        "branches_url": api_url(request, ctx, f"/repos/{full_name}/branches{{/branch}}"),
-        "commits_url": api_url(request, ctx, f"/repos/{full_name}/commits{{/sha}}"),
-        "contents_url": api_url(request, ctx, f"/repos/{full_name}/contents/{{+path}}"),
-        "git_refs_url": api_url(request, ctx, f"/repos/{full_name}/git/refs{{/sha}}"),
-        "hooks_url": api_url(request, ctx, f"/repos/{full_name}/hooks"),
-        "issues_url": api_url(request, ctx, f"/repos/{full_name}/issues{{/number}}"),
-        "labels_url": api_url(request, ctx, f"/repos/{full_name}/labels{{/name}}"),
-        "milestones_url": api_url(request, ctx, f"/repos/{full_name}/milestones{{/number}}"),
-        "pulls_url": api_url(request, ctx, f"/repos/{full_name}/pulls{{/number}}"),
-        "releases_url": api_url(request, ctx, f"/repos/{full_name}/releases{{/id}}"),
+        **{key: api_url(request, ctx, f"/repos/{full_name}/{path}") for key, path in REPO_LINKS.items()},
+        "mirror_url": repo.get("mirror_url"),
+        "svn_url": html_url(request, ctx, f"/{full_name}"),
+        "network_count": repo.get("forks_count", 0),
+        "subscribers_count": repo.get("subscribers_count", 0),
+        "has_discussions": repo.get("has_discussions", False),
         "created_at": repo["created_at"],
         "updated_at": repo["updated_at"],
         "pushed_at": repo["pushed_at"],
@@ -839,6 +876,8 @@ def serialize_label(
         "description": label.get("description") or "",
         "color": label["color"],
         "default": label.get("default", False),
+        "archived_at": label.get("archived_at"),
+        "archived_by": label.get("archived_by"),
     }
 
 
@@ -1025,17 +1064,26 @@ def serialize_pull(
     ]
     repo_obj = serialize_repo(request, ctx, repo, viewer)
     owner_obj = owner_summary(request, ctx, repo["owner_login"], repo["owner_type"])
+    links = {
+        "self": api_url(request, ctx, f"/repos/{full_name}/pulls/{number}"),
+        "html": html_url(request, ctx, f"/{full_name}/pull/{number}"),
+        "issue": api_url(request, ctx, f"/repos/{full_name}/issues/{number}"),
+        "commits": api_url(request, ctx, f"/repos/{full_name}/pulls/{number}/commits"),
+        "review_comments": api_url(request, ctx, f"/repos/{full_name}/pulls/{number}/comments"),
+        "review_comment": api_url(request, ctx, f"/repos/{full_name}/pulls/comments{{/number}}"),
+        "comments": api_url(request, ctx, f"/repos/{full_name}/issues/{number}/comments"),
+        "statuses": api_url(request, ctx, f"/repos/{full_name}/statuses/{head_sha}"),
+    }
     return {
-        "url": api_url(request, ctx, f"/repos/{full_name}/pulls/{number}"),
+        "url": links["self"],
+        **{f"{key}_url": href for key, href in links.items() if key != "self"},
+        "_links": {key: {"href": href} for key, href in links.items()},
+        "auto_merge": pr.get("auto_merge"),
+        "maintainer_can_modify": pr.get("maintainer_can_modify", False),
         "id": pr["gh_id"],
         "node_id": pr["node_id"],
-        "html_url": html_url(request, ctx, f"/{full_name}/pull/{number}"),
         "diff_url": html_url(request, ctx, f"/{full_name}/pull/{number}.diff"),
         "patch_url": html_url(request, ctx, f"/{full_name}/pull/{number}.patch"),
-        "issue_url": api_url(request, ctx, f"/repos/{full_name}/issues/{number}"),
-        "commits_url": api_url(request, ctx, f"/repos/{full_name}/pulls/{number}/commits"),
-        "review_comments_url": api_url(request, ctx, f"/repos/{full_name}/pulls/{number}/comments"),
-        "comments_url": api_url(request, ctx, f"/repos/{full_name}/issues/{number}/comments"),
         "number": number,
         "state": pr["state"],
         "locked": False,
@@ -1089,7 +1137,7 @@ def serialize_review(
 ) -> dict[str, Any]:
     full_name = f"{repo['owner_login']}/{repo['name']}"
     author = find_user(ctx, review["user_login"])
-    return {
+    result = {
         "id": review["gh_id"],
         "node_id": review["node_id"],
         "user": serialize_user_summary(request, ctx, author) if author else None,
@@ -1103,6 +1151,8 @@ def serialize_review(
         "commit_id": review["commit_id"],
         "author_association": "MEMBER",
     }
+    result["_links"] = {key: {"href": result[key + "_url"]} for key in ("html", "pull_request")}
+    return result
 
 
 def serialize_workflow(
@@ -1135,7 +1185,32 @@ def serialize_workflow_run(
     full_name = f"{repo['owner_login']}/{repo['name']}"
     actor = find_user(ctx, run["actor_login"])
     actor_obj = serialize_user_summary(request, ctx, actor) if actor else None
+    run_url = api_url(request, ctx, f"/repos/{full_name}/actions/runs/{run['gh_id']}")
+    repository = serialize_repo(request, ctx, repo)
+    commit = get_commit(ctx, repo["id"], run["head_sha"])
+    head_commit = None
+    if commit:
+        head_commit = {
+            "id": run["head_sha"],
+            "tree_id": commit["tree_sha"],
+            "message": commit["message"],
+            "timestamp": commit["committer_date"],
+            "author": {"name": commit["author_name"], "email": commit["author_email"]},
+            "committer": {"name": commit["committer_name"], "email": commit["committer_email"]},
+        }
     return {
+        "repository": repository,
+        "head_repository": repository,
+        "head_commit": head_commit,
+        "pull_requests": run.get("pull_requests", []),
+        **{
+            f"{action}_url": f"{run_url}/{action}"
+            for action in ("logs", "jobs", "artifacts", "cancel", "rerun")
+        },
+        "workflow_url": api_url(request, ctx, f"/repos/{full_name}/actions/workflows/{run['workflow_id']}"),
+        "check_suite_url": api_url(
+            request, ctx, f"/repos/{full_name}/check-suites/{run.get('check_suite_id', run['gh_id'])}"
+        ),
         "id": run["gh_id"],
         "name": run["name"],
         "node_id": run["node_id"],
@@ -1148,7 +1223,7 @@ def serialize_workflow_run(
         "status": run["status"],
         "conclusion": run.get("conclusion"),
         "workflow_id": run["workflow_id"],
-        "url": api_url(request, ctx, f"/repos/{full_name}/actions/runs/{run['gh_id']}"),
+        "url": run_url,
         "html_url": html_url(request, ctx, f"/{full_name}/actions/runs/{run['gh_id']}"),
         "created_at": run["created_at"],
         "updated_at": run["updated_at"],
@@ -1206,6 +1281,7 @@ def serialize_hook(
     return {
         "type": "Repository",
         "id": hook["gh_id"],
+        "last_response": hook.get("last_response", {"code": None, "status": "unused", "message": None}),
         "name": hook.get("name", "web"),
         "active": hook.get("active", True),
         "events": list(hook.get("events", ["push"])),

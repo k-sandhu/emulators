@@ -200,6 +200,7 @@ class EmulatorMiddleware:
         faults: FaultInjector,
         clock: Clock,
         fault_response: Callable[..., tuple[int, dict[str, str], bytes]],
+        usage_check: Callable[[Scope, str, str], FaultRule | None] | None = None,
     ) -> None:
         self.app = app
         self.provider = provider
@@ -207,6 +208,7 @@ class EmulatorMiddleware:
         self.faults = faults
         self.clock = clock
         self.fault_response = fault_response
+        self.usage_check = usage_check
         try:
             # Providers written before the scope-aware hook take only ``rule``.
             self._fault_takes_scope = len(inspect.signature(fault_response).parameters) >= 2
@@ -240,6 +242,13 @@ class EmulatorMiddleware:
 
         async def capture_send(message: Message) -> None:
             if message["type"] == "http.response.start":
+                if extra := state.get("usage_headers"):
+                    keys = {key.lower().encode() for key in extra}
+                    message = {
+                        **message,
+                        "headers": [(k, v) for k, v in message.get("headers", []) if k.lower() not in keys]
+                        + [(key.lower().encode(), value.encode()) for key, value in extra.items()],
+                    }
                 status_holder["status"] = message["status"]
                 status_holder["headers"] = {
                     k.decode("latin-1"): v.decode("latin-1") for k, v in message.get("headers", [])
@@ -250,6 +259,8 @@ class EmulatorMiddleware:
         try:
             if rule is not None and rule.delay_ms:
                 await asyncio.sleep(rule.delay_ms / 1000)
+            if not is_admin and self.usage_check and not (rule and rule.status):
+                rule = self.usage_check(scope, path, method) or rule
             if rule is not None and rule.status:
                 # Drain the request body so clients don't see a reset connection.
                 more = True

@@ -152,6 +152,7 @@ def position(ctx: ProviderContext, account: Record, item: Record) -> Record:
     change = (value - yesterday) / yesterday
     return {
         "asset_id": info["id"],
+        "asset_marginable": info["marginable"],
         "symbol": sym,
         "exchange": info["exchange"],
         "asset_class": "us_equity",
@@ -401,6 +402,7 @@ def submit(ctx: ProviderContext, account: Record, body: Record, old: Record | No
         "replaced_by": None,
         "replaces": excluded,
         "asset_id": info["id"],
+        "asset_marginable": info["marginable"],
         "symbol": sym,
         "asset_class": "us_equity",
         "notional": None,

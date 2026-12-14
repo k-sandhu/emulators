@@ -41,3 +41,8 @@ Reset restores the seed.
 No webhooks or signatures, intraday streaming, actual exchange holidays, real symbols, subscription
 limits or corporate actions. Full history is capped at 252 synthetic trading days. Adjusted closes
 match closes. The repository has no Alpha Vantage SDK dependency.
+
+## Limit scenarios
+
+See the [usage profile table](../howto/rate-limits.md) for the optional `USAGE_PLAN`
+settings, supported operations and assumptions for this provider.

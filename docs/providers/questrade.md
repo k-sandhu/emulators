@@ -68,6 +68,7 @@ with Questrade's .TO suffix in place of .TRT. Quote changes remain local to each
 | GET | `/v1/accounts/{number}/activities` | Required ISO startTime and endTime. Use [windows up to 31 days](https://www.questrade.com/api/documentation/rest-operations/account-calls/accounts-id-activities) |
 | GET | `/v1/symbols/search` | Symbol or description word prefix |
 | GET | `/v1/symbols`, `/v1/symbols/{id}` | Resolve one ID or a comma-separated ids or names query |
+| GET | `/v1/markets` | Seeded listing venues and market hours. Requires read_md |
 | GET | `/v1/markets/quotes`, `/v1/markets/quotes/{id}` | One quote or multiple ids. Requires read_md |
 
 ## Actions and webhooks
@@ -81,6 +82,14 @@ places. Neither action modifies start-of-day values. No webhook subscriptions or
 ## Known gaps
 
 The module implements the refresh-token path only. No interactive consent, order entry,
-executions, streaming quotes, options, rate limits or entitlement delays. Symbol details and
+executions, streaming quotes, options or entitlement delays. Symbol details and
 activity types are partial. Buying power and maintenance excess equal available cash.
 Start-of-day balances are seed snapshots and do not roll over automatically.
+
+## Account and market data budgets
+
+The [markets operation](https://www.questrade.com/api/documentation/rest-operations/market-calls/markets)
+lists the synthetic TSX and NYSE venues with Toronto-local session times. Weekends roll
+forward to Monday. Holidays, exchange-specific exceptions and paid data feeds remain
+unmodeled. Use [the standard profile](../howto/rate-limits.md) for separate per-second
+and per-hour account and market-data windows.

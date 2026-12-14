@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import copy
 import json
+import operator
 import re
 from typing import Any
 
 from fastapi import FastAPI, Request
 
 from emulators.core.auth import bearer_token
+from emulators.core.clock import parse_instant
 from emulators.core.errors import EmulatorError
 from emulators.core.ids import stable_hash
 from emulators.core.provider import ProviderContext
@@ -209,6 +211,24 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
                             rows = [
                                 i for i in rows if filt["title"]["contains"].lower() in i["title"].lower()
                             ]
+                        if isinstance(filt.get("completedAt"), dict):
+                            ops = {
+                                "gt": operator.gt,
+                                "gte": operator.ge,
+                                "lt": operator.lt,
+                                "lte": operator.le,
+                                "eq": operator.eq,
+                            }
+                            for key, value in filt["completedAt"].items():
+                                if key not in ops:
+                                    raise ValueError("Invalid completion date comparator.")
+                                when = parse_instant(value)
+                                rows = [
+                                    i
+                                    for i in rows
+                                    if i.get("completedAt")
+                                    and ops[key](parse_instant(i["completedAt"]), when)
+                                ]
                     data[response_name] = _connection(rows, variables.get("first"), variables.get("after"))
                 elif mutation and field == "issueCreate":
                     inp = _input(payload, "input")

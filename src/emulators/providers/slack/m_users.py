@@ -326,6 +326,7 @@ async def usergroups_create(call: Call) -> dict[str, Any]:
         "date_create": now,
         "date_update": now,
         "date_delete": 0,
+        "deleted_by": "",
         "auto_type": None,
         "auto_provision": False,
         "enterprise_subteam_id": "",
@@ -391,6 +392,7 @@ async def usergroups_disable(call: Call) -> dict[str, Any]:
     group = _group(call, call.params.str("usergroup"))
     if group["date_delete"]:
         raise SlackError("already_disabled")
+    group["deleted_by"] = call.me.uid
     group["date_delete"] = int(call.ctx.clock.now().timestamp())
     return {"usergroup": _group_out(call, group)}
 
@@ -399,6 +401,7 @@ async def usergroups_disable(call: Call) -> dict[str, Any]:
 async def usergroups_enable(call: Call) -> dict[str, Any]:
     _require_group_admin(call)
     group = _group(call, call.params.str("usergroup"))
+    group["deleted_by"] = ""
     group["date_delete"] = 0
     return {"usergroup": _group_out(call, group)}
 

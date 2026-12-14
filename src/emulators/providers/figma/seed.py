@@ -253,6 +253,7 @@ def _build_document(
                 "id": canvas_id,
                 "name": page["name"],
                 "type": "CANVAS",
+                "prototypeDevice": {"type": "NONE", "rotation": "NONE"},
                 "scrollBehavior": "SCROLLS",
                 "backgroundColor": {"r": 0.96, "g": 0.96, "b": 0.97, "a": 1.0},
                 "prototypeStartNodeID": frames[0]["id"] if frames else None,

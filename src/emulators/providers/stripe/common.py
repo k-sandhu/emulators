@@ -259,8 +259,6 @@ class BaseAPI:
         if collection in {
             "subscription_items",
             "sources",
-            "customer_balance_transactions",
-            "billing_portal/sessions",
         }:
             record.pop("livemode", None)
         if collection == "invoice_lines":

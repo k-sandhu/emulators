@@ -108,4 +108,4 @@ Headers sent on every delivery:
 
 * No GraphQL API (`/graphql`), Git Smart HTTP clone/push protocol, or GitHub App JWT installation token exchange.
 * No binary release asset uploads on `uploads.github.com`, commit statuses/check runs, PR inline line comments, teams API, or fine-grained PAT scope enforcement beyond private repository membership.
-* Rate-limit headers decrement per request without enforcing a hard `403` rate-limit cutoff (use `/_emulator/faults` to test `403`/`429` handling).
+* Primary limits are enforced [per user or IP and resource](../howto/rate-limits.md). Secondary limits and installation scaling are outside this model.

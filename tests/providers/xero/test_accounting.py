@@ -441,9 +441,10 @@ async def test_bank_journals_quotes_and_credits(client: httpx.AsyncClient) -> No
     assert settled["AmountCredited"] == 100 and settled["Status"] == "PAID"
     assert settled["FullyPaidOnDate"].startswith("/Date(")
     allocation_id = allocation.json()["Allocations"][0]["AllocationID"]
-    assert (
-        await client.delete(BASE + "/CreditNotes/" + cid + "/Allocations/" + allocation_id)
-    ).status_code == 204
+    deleted = await client.delete(BASE + "/CreditNotes/" + cid + "/Allocations/" + allocation_id)
+    assert deleted.status_code == 200
+    assert deleted.json()["AllocationID"] == allocation_id
+    assert deleted.json()["IsDeleted"] is True
     assert (await client.get(BASE + "/Invoices/" + invoice["InvoiceID"])).json()["Invoices"][0][
         "AmountDue"
     ] == 100

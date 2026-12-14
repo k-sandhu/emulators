@@ -339,6 +339,8 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
     async def search_tasks(workspace_gid: str, request: Request) -> dict[str, Any]:
         grant = c.principal(request, ctx, "tasks:read")
         workspace = c.require(ctx, grant, "workspaces", workspace_gid)
+        if getattr(request.state, "usage_plan", None) == "free":
+            raise c.error(402, "Task search requires premium access.")
         limit = bounded(request, "limit")
         rows = matching_tasks(request, ctx, grant, workspace)
         return {"data": [c.render(request, ctx, grant, row, brief=True) for row in rows[:limit]]}

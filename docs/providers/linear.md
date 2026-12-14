@@ -23,3 +23,7 @@ cycles, projects, labels, and full Linear OAuth browser flows are intentionally 
 implemented. Reset is deterministic through the normal emulator control plane.
 
 Reference: [Linear GraphQL API](https://linear.app/developers/graphql?noRedirect=1).
+
+## Compatibility notes
+
+The native list_issues tool passes completedAt to GraphQL before pagination. A timestamp applies a lower bound. The filter also accepts gt, gte, lt, lte and eq. Seeded completed issues use the source case closure time.

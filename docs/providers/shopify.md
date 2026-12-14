@@ -28,7 +28,7 @@ Send `X-Shopify-Access-Token: shpat_halcyon_local` (overridable via `EMULATORS_S
 * **Scopes**: `read_products`, `write_products`, `read_inventory`, `write_inventory`, `read_locations`, `read_customers`, `write_customers`, `read_orders`, `write_orders`, `read_draft_orders`, `write_draft_orders`, `read_fulfillments`, `write_fulfillments`, `read_webhooks`, `write_webhooks`. Write scopes imply their matching read scope (and `write_orders` implies fulfillment scopes).
 
 ### Response Headers & Error Envelope
-* Every Admin REST response includes `X-Shopify-Shop-Api-Call-Limit: <used>/40` (leaky bucket, 2/sec leak), `X-Shopify-API-Version: 2024-10`, and `X-Request-Id`.
+* Authenticated Admin REST calls use a [per-app, per-store leaky bucket](../howto/rate-limits.md). The seeded Plus store permits a burst of 400 calls. Basic stores permit 40.
 * List endpoints support Shopify cursor pagination via `limit` (1–250, default 50) and `page_info`, emitting RFC 5988 `Link` headers (`rel="next"` / `rel="previous"`).
 * Errors return Shopify's `{"errors": ...}` envelope (`{"errors": "Not Found"}` for `404`, field-map dicts for `422`, message strings for `400`/`401`/`403`/`429`).
 
@@ -101,6 +101,20 @@ Every webhook delivery includes:
 
 ## Known Gaps
 
-* GraphQL Admin API (`/admin/api/2024-10/graphql.json`) and Storefront API are not emulated; only Admin REST API (`2024-10`) is provided.
+* GraphQL coverage is limited to shop, product, products, productCreate and productUpdate. Storefront and other Admin GraphQL operations remain unsupported.
 * Multi-currency presentment prices (`price_set` / `shop_money` / `presentment_money`), Shopify Payments payout/dispute endpoints, FulfillmentOrder resource endpoints (`/fulfillment_orders.json`), and Metafields endpoints are omitted.
 * Bulk operations, gift cards, discount codes/price rules, and script tags/themes are not emulated.
+
+## Admin GraphQL
+
+Send a POST to `/admin/api/2026-10/graphql.json` with a query, optional variables and operationName.
+Use the same app or delegated credentials as REST. The [products query](https://shopify.dev/docs/api/admin-graphql/latest/queries/products)
+supports forward pagination with first and after. Product creation and update share REST
+records, permissions and webhook dispatch. The local MCP `admin_graphql` adapter sends the
+same HTTP requests. Its tool name is local pending a published hosted catalog.
+
+Set `PLAN` to `basic`, `advanced`, `shopify_plus` or `enterprise`. The [app and store GraphQL budget](https://shopify.dev/docs/apps/build/apis/graphql-admin/rate-limits)
+is separate from REST. The local estimator uses one point for shop or product, ten for a
+mutation, and two plus requested nodes for a product connection. Unused nodes are refunded.
+Field-specific costs, plan-specific product variant limits and version fall-forward behavior
+are outside this subset. The API version in the path does not select a different schema.

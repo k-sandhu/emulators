@@ -139,6 +139,8 @@ def _page_by_ts(
             m for m in ordered if (ts_key(m["ts"]) <= ts_key(start_ts)) == newest_first or m["ts"] == start_ts
         ]
     limit = call.params.int("limit", default_limit, lo=1, hi=max_limit) or default_limit
+    if getattr(call.request.state, "usage_plan", None) == "unlisted":
+        limit = min(15, limit)
     page = ordered[:limit]
     more = len(ordered) > limit
     return page, more, encode_cursor("next_ts", ordered[limit]["ts"]) if more else ""

@@ -23,13 +23,16 @@ Control plane (same on every provider, also reachable through the gateway at
 
 from __future__ import annotations
 
+import asyncio
 import inspect
+import secrets
+from collections.abc import AsyncIterator
 from datetime import timedelta
 from typing import Any
 
 from fastapi import APIRouter, Body, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from emulators.core.errors import EmulatorError
@@ -104,6 +107,7 @@ def build_provider_app(ctx: ProviderContext) -> Any:
         faults=ctx.faults,
         clock=ctx.clock,
         fault_response=provider.fault_response,
+        usage_check=ctx.usage.check if ctx.usage else None,
     )
     return app
 
@@ -275,23 +279,36 @@ def admin_router(ctx: ProviderContext) -> APIRouter:
 
         return export_provider_data(ctx, include_internal=include_internal)
 
-    def _resolve_mcp_user(request: Request) -> str | None:
-        from emulators.core.auth import bearer_token
+    # A legacy SSE session is local to this provider app and bound to its opening identity.
+    streams: dict[str, tuple[str | None, asyncio.Queue[str | None]]] = {}
 
+    def _resolve_mcp_user(request: Request) -> str | None:
+        from urllib.parse import urlsplit
+
+        from emulators.core.auth import bearer_token
+        from emulators.core.provider import external_base
+
+        origin = request.headers.get("origin")
+        base = urlsplit(external_base(request))
+        if origin is not None and origin != f"{base.scheme}://{base.netloc}":
+            raise EmulatorError(403, {"error": "invalid_origin"})
         explicit = request.headers.get("x-emulator-user")
-        if explicit:
-            return explicit
-        tok = bearer_token(request)
-        if tok:
-            grant = ctx.tokens.resolve(tok)
-            if grant is not None and grant.user_id:
-                return grant.user_id
-        return None
+        if "authorization" not in request.headers:
+            return explicit or None
+        token = bearer_token(request)
+        grant = ctx.tokens.resolve(token)
+        if grant is None or len(request.headers.getlist("authorization")) != 1:
+            raise EmulatorError(
+                401, {"error": "invalid_token"}, headers={"WWW-Authenticate": 'Bearer error="invalid_token"'}
+            )
+        if explicit and explicit != grant.user_id:
+            raise EmulatorError(403, {"error": "identity_mismatch"})
+        return grant.user_id
 
     @router.get("/mcp")
     async def mcp_info(request: Request) -> Response:
         """Describe this provider's MCP server, or open an SSE endpoint event for SSE MCP clients."""
-        import json
+        user = _resolve_mcp_user(request)
 
         from emulators.core.provider import external_base
         from emulators.mcp.registry import get_mcp_spec
@@ -301,20 +318,26 @@ def admin_router(ctx: ProviderContext) -> APIRouter:
             return JSONResponse({"available": False, "provider": ctx.name}, status_code=404)
         accept = request.headers.get("accept", "")
         if "text/event-stream" in accept:
-            session_id = request.headers.get("mcp-session-id") or f"mcp-{ctx.name}-{ctx.ids.hex(12)}"
+            if "mcp-session-id" in request.headers or "mcp-protocol-version" in request.headers:
+                # Streamable HTTP responses are delivered on POST, no server-initiated events.
+                return Response(status_code=405, headers={"Allow": "POST, DELETE"})
+            session_id = secrets.token_hex(24)
             endpoint = f"{external_base(request)}/_emulator/mcp?session_id={session_id}"
-            body = (
-                f"event: endpoint\ndata: {endpoint}\n\n"
-                f"event: server_info\ndata: {json.dumps(spec.metadata())}\n\n"
-            )
-            return Response(
-                content=body,
+            queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=64)
+
+            async def events() -> AsyncIterator[str]:
+                streams[session_id] = (user, queue)
+                try:
+                    yield f"event: endpoint\ndata: {endpoint}\n\n"
+                    while (message := await queue.get()) is not None:
+                        yield message
+                finally:
+                    streams.pop(session_id, None)
+
+            return StreamingResponse(
+                events(),
                 media_type="text/event-stream",
-                headers={
-                    "Cache-Control": "no-cache",
-                    "Mcp-Session-Id": session_id,
-                    "X-Accel-Buffering": "no",
-                },
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             )
         return JSONResponse(
             {
@@ -327,8 +350,16 @@ def admin_router(ctx: ProviderContext) -> APIRouter:
         )
 
     @router.delete("/mcp")
-    async def mcp_close_session() -> Response:
+    async def mcp_close_session(request: Request) -> Response:
         """Terminate a Streamable HTTP MCP session (RFC/MCP 2025-03-26)."""
+        user = _resolve_mcp_user(request)
+        if session_id := request.query_params.get("session_id"):
+            if session_id not in streams or streams[session_id][0] != user:
+                return Response(status_code=404)
+            _, queue = streams.pop(session_id)
+            while not queue.empty():
+                queue.get_nowait()
+            queue.put_nowait(None)
         return Response(status_code=204)
 
     @router.post("/mcp")
@@ -336,7 +367,18 @@ def admin_router(ctx: ProviderContext) -> APIRouter:
         """Streamable HTTP (JSON or SSE-framed) JSON-RPC 2.0 endpoint for this provider's MCP server."""
         import json
 
+        from emulators.core.auth import bearer_token
         from emulators.mcp.registry import build_mcp_server
+
+        user = _resolve_mcp_user(request)
+        queue = None
+        if "session_id" in request.query_params:
+            stream = streams.get(request.query_params["session_id"])
+            if stream is None or stream[0] != user:
+                return Response(status_code=404)
+            queue = stream[1]
+            if queue.full():
+                return Response(status_code=503)
 
         try:
             body = await request.json()
@@ -345,14 +387,14 @@ def admin_router(ctx: ProviderContext) -> APIRouter:
                 {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error."}},
                 status_code=400,
             )
-        session_id = request.headers.get("mcp-session-id") or f"mcp-{ctx.name}-{ctx.ids.hex(12)}"
+        session_id = request.headers.get("mcp-session-id") or secrets.token_hex(24)
         wants_sse = "text/event-stream" in request.headers.get("accept", "") and (
             "application/json" not in request.headers.get("accept", "")
             or request.query_params.get("stream") in ("1", "true")
         )
-        user = _resolve_mcp_user(request)
         try:
             server = build_mcp_server(ctx.name, ctx.hub, ctx, user=user)
+            server.call_ctx.access_token = bearer_token(request)
         except KeyError as exc:
             return JSONResponse(
                 {"jsonrpc": "2.0", "id": None, "error": {"code": -32601, "message": str(exc)}},
@@ -360,24 +402,18 @@ def admin_router(ctx: ProviderContext) -> APIRouter:
             )
         headers = {"Mcp-Session-Id": session_id, "MCP-Protocol-Version": "2025-03-26"}
         try:
-            if isinstance(body, list):
-                replies = []
-                for item in body:
-                    r = await server.handle_message(item)
-                    if r is not None:
-                        replies.append(r)
-                if not replies:
-                    return Response(status_code=202, headers=headers)
-                if wants_sse:
-                    frames = "".join(f"event: message\ndata: {json.dumps(r)}\n\n" for r in replies)
-                    return Response(content=frames, media_type="text/event-stream", headers=headers)
-                return JSONResponse(replies, headers=headers)
-            reply = await server.handle_message(body)
+            reply = await server.handle_payload(body)
             if reply is None:
                 return Response(status_code=202, headers=headers)
-            if wants_sse:
-                frame = f"event: message\ndata: {json.dumps(reply)}\n\n"
-                return Response(content=frame, media_type="text/event-stream", headers=headers)
+            if queue is not None or wants_sse:
+                replies = reply if isinstance(reply, list) else [reply]
+                frames = "".join(f"event: message\ndata: {json.dumps(r)}\n\n" for r in replies)
+                if queue is not None:
+                    if queue.full():
+                        return Response(status_code=503)
+                    queue.put_nowait(frames)
+                    return Response(status_code=202)
+                return Response(content=frames, media_type="text/event-stream", headers=headers)
             return JSONResponse(reply, headers=headers)
         finally:
             await server.aclose()

@@ -270,6 +270,13 @@ class AlphaVantage(Provider):
             if key != ctx.setting("API_KEY", "demo") and not ctx.tokens.resolve(key):
                 return JSONResponse({"Information": "The parameter apikey is invalid or missing."})
             mode = q.get("function", "")
+            if getattr(request.state, "usage_plan", None) == "free" and (
+                mode == "TIME_SERIES_DAILY_ADJUSTED"
+                or (mode == "TIME_SERIES_DAILY" and q.get("outputsize") == "full")
+            ):
+                return JSONResponse(
+                    {"Information": "This is a premium endpoint. A premium subscription is required."}
+                )
             as_csv = q.get("datatype", "json").lower() == "csv"
             if mode == "SYMBOL_SEARCH":
                 return search(ctx, q.get("keywords", "").strip().casefold(), as_csv)

@@ -295,7 +295,7 @@ and [markdown edits](https://developers.notion.com/reference/update-page-markdow
   or full event catalog. Async retry delays are accelerated for local tests rather
   than spread over 24 hours; sync/manual retries have no delay. Reverification and
   webhook management APIs are absent.
-* Rate limits are simulated through core faults; normal requests are not throttled.
+* Use the [standard usage profile](../howto/rate-limits.md) for a deterministic per-app limit. Bursts remain approximate.
   Page web URLs identify objects; the Notion interactive document UI is not served.
 
 ## Verification

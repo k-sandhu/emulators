@@ -63,7 +63,7 @@ def seed(ctx: ProviderContext) -> None:
             "state": {
                 "id": _id("state", case.status),
                 "name": case.status,
-                "type": "started" if case.status == "Working" else "backlog",
+                "type": "completed" if case.closed else "started" if case.status == "Working" else "backlog",
             },
             "team": {"id": team["id"], "key": team["key"], "name": team["name"]},
             "team_id": team["id"],
@@ -71,7 +71,8 @@ def seed(ctx: ProviderContext) -> None:
             "creator": ctx.store["members"].get(_id("usr", case.contact_id))
             or ctx.store["members"].get(_id("usr", case.owner_id)),
             "createdAt": created,
-            "updatedAt": created,
+            "completedAt": isoformat_z(case.closed) if case.closed else None,
+            "updatedAt": isoformat_z(case.closed) if case.closed else created,
             "url": f"https://linear.app/{team['key']}/issue/{team['key']}-{issue_id[-6:]}",
             "comments": [],
             "_world": case.id,

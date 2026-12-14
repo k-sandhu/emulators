@@ -123,9 +123,13 @@ class XeroProvider(Provider):
                 now = ctx.clock.timestamp()
                 counters = ctx.store.collection("_limits")
                 values = []
+                # A connection belongs to an application and a tenant. Token rotation
+                # and user changes within that connection do not replenish its quota.
+                connection = f"{grant.client_id}/{tenant}"
+                starter = {v.strip() for v in (ctx.setting("STARTER_CLIENTS", "") or "").split(",")}
                 for identifier, window, ceiling in [
-                    (tenant + "/minute", 60, 60),
-                    (tenant + "/day", 86400, 5000),
+                    (connection + "/minute", 60, 60),
+                    (connection + "/day", 86400, 1000 if grant.client_id in starter else 5000),
                     ("app/" + grant.client_id, 60, 10000),
                 ]:
                     counter = counters.get(identifier)

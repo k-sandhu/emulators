@@ -57,6 +57,7 @@ def account(ctx: ProviderContext, item_id: str, name: str, kind: str, subtype: s
             "available": balance,
             "current": balance,
             "limit": None,
+            "margin_loan_amount": None,
             "iso_currency_code": ctx.world.org.currency,
             "unofficial_currency_code": None,
             "last_updated_datetime": None,
@@ -86,8 +87,21 @@ def transaction(ctx: ProviderContext, bank: Record, data: Record) -> Record:
         "pending_transaction_id": None,
         "category": None,
         "category_id": None,
-        "location": {},
-        "payment_meta": {},
+        "location": dict.fromkeys(
+            ("address", "city", "country", "lat", "lon", "postal_code", "region", "store_number")
+        ),
+        "payment_meta": dict.fromkeys(
+            (
+                "by_order_of",
+                "payee",
+                "payer",
+                "payment_method",
+                "payment_processor",
+                "ppd_id",
+                "reason",
+                "reference_number",
+            )
+        ),
         "payment_channel": "other",
         "transaction_code": None,
         "transaction_type": "special",
@@ -146,6 +160,17 @@ def seed(ctx: ProviderContext) -> None:
             {
                 "security_id": stable_hash("plaid", client.id, length=37),
                 "name": client.name,
+                **dict.fromkeys(
+                    (
+                        "cfi_code",
+                        "figi",
+                        "fixed_income",
+                        "industry",
+                        "market_identifier_code",
+                        "option_contract",
+                        "sector",
+                    )
+                ),
                 "ticker_symbol": f"HAG{i + 1:03}",
                 "is_cash_equivalent": False,
                 "type": "equity",

@@ -4,7 +4,7 @@ Complete catalog of every emulated enterprise API, protocol server, and native M
 (MCP `2025-03-26`) server included in this repository.
 
 - **Emulated systems:** 55 providers (all seeded deterministically from one shared synthetic organization)
-- **Native MCP servers:** 55 servers exposing **500 tools** over Streamable HTTP, SSE (`https://mcp.<provider>.emulators.local/mcp`), and stdio
+- **Native MCP servers:** 55 servers exposing **782 tools** over Streamable HTTP, SSE (`https://mcp.<provider>.emulators.local/mcp`), and stdio
 - **Official MCP parity:** 23 `official-matched` / `official-local-mirror`, 32 `custom-full`
 - **Pinned upstream Node MCP sidecars:** `notion`, `xero`, `twilio` (see [docs/providers/mcp.md](providers/mcp.md))
 
@@ -42,19 +42,19 @@ Identity, email, calendar, cloud drives, chat, meetings, wikis, design, and proj
 
 | Provider | Port | Vendor Hosts | Remote MCP Host | MCP Parity (Tools) | Reference |
 |---|---:|---|---|---|---|
-| `microsoft` — Microsoft Graph & identity platform | 44101 | `graph.microsoft.com`, `outlook.office.com`, `login.microsoftonline.com` (+3) | `mcp.microsoft.emulators.local` | `official-matched` (11) | [microsoft.md](providers/microsoft.md) · [files/teams](providers/microsoft-graph-files-teams.md) |
-| `google` — Google identity & Workspace APIs | 44102 | `accounts.google.com`, `oauth2.googleapis.com`, `openidconnect.googleapis.com` (+14) | `mcp.google.emulators.local` | `official-matched` (9) | [google.md](providers/google.md) · [gmail/cal/meet](providers/google-gmail-calendar-meet.md) |
-| `slack` — Slack | 44107 | `slack.com`, `*.slack.com`, `hooks.slack.com` (+2) | `mcp.slack.emulators.local` | `official-matched` (9) | [slack.md](providers/slack.md) |
+| `microsoft` — Microsoft Graph & identity platform | 44101 | `graph.microsoft.com`, `outlook.office.com`, `login.microsoftonline.com` (+3) | `mcp.microsoft.emulators.local` | `official-matched` (12) | [microsoft.md](providers/microsoft.md) · [files/teams](providers/microsoft-graph-files-teams.md) |
+| `google` — Google identity & Workspace APIs | 44102 | `accounts.google.com`, `oauth2.googleapis.com`, `openidconnect.googleapis.com` (+14) | `mcp.google.emulators.local` | `official-matched` (12) | [google.md](providers/google.md) · [gmail/cal/meet](providers/google-gmail-calendar-meet.md) |
+| `slack` — Slack | 44107 | `slack.com`, `*.slack.com`, `hooks.slack.com` (+2) | `mcp.slack.emulators.local` | `official-matched` (12) | [slack.md](providers/slack.md) |
 | `zoom` — Zoom | 44106 | `zoom.us`, `api.zoom.us`, `*.zoom.us` (+2) | `mcp.zoom.emulators.local` | `custom-full` (7) | [zoom.md](providers/zoom.md) |
 | `webex` — Webex | 44114 | `webexapis.com`, `api.ciscospark.com`, `*.webex.com` | `mcp.webex.emulators.local` | `custom-full` (8) | [webex.md](providers/webex.md) |
-| `box` — Box Content Cloud | 44103 | `api.box.com`, `upload.box.com`, `account.box.com` (+6) | `mcp.box.emulators.local` | `official-matched` (8) | [box.md](providers/box.md) |
+| `box` — Box Content Cloud | 44103 | `api.box.com`, `upload.box.com`, `account.box.com` (+6) | `mcp.box.emulators.local` | `official-matched` (10) | [box.md](providers/box.md) |
 | `dropbox` — Dropbox API v2 (incl. Dropbox Business) | 44104 | `api.dropboxapi.com`, `content.dropboxapi.com`, `notify.dropboxapi.com` (+4) | `mcp.dropbox.emulators.local` | `custom-full` (8) | [dropbox.md](providers/dropbox.md) |
-| `notion` — Notion | 44115 | `api.notion.com`, `www.notion.so`, `file.notion.so` (+1) | `mcp.notion.emulators.local` | `official-local-mirror` (10) | [notion.md](providers/notion.md) |
-| `atlassian` — Atlassian Cloud | 44116 | `auth.atlassian.com`, `api.atlassian.com`, `halcyonadvisory.atlassian.net` (+1) | `mcp.atlassian.emulators.local` | `official-matched` (9) | [atlassian.md](providers/atlassian.md) |
-| `asana` — Asana | 44117 | `app.asana.com` | `mcp.asana.emulators.local` | `official-matched` (9) | [asana.md](providers/asana.md) |
+| `notion` — Notion | 44115 | `api.notion.com`, `www.notion.so`, `file.notion.so` (+1) | `mcp.notion.emulators.local` | `official-local-mirror` (24) | [notion.md](providers/notion.md) |
+| `atlassian` — Atlassian Cloud | 44116 | `auth.atlassian.com`, `api.atlassian.com`, `halcyonadvisory.atlassian.net` (+1) | `mcp.atlassian.emulators.local` | `official-matched` (10) | [atlassian.md](providers/atlassian.md) |
+| `asana` — Asana | 44117 | `app.asana.com` | `mcp.asana.emulators.local` | `official-matched` (14) | [asana.md](providers/asana.md) |
 | `trello` — Trello | 44118 | `api.trello.com`, `trello.com`, `www.trello.com` | `mcp.trello.emulators.local` | `custom-full` (8) | [trello.md](providers/trello.md) |
 | `airtable` — Airtable | 44119 | `api.airtable.com`, `content.airtable.com`, `v5.airtableusercontent.com` (+1) | `mcp.airtable.emulators.local` | `custom-full` (7) | [airtable.md](providers/airtable.md) |
-| `figma` — Figma REST API v1 | 44166 | `api.figma.com`, `www.figma.com` | `mcp.figma.emulators.local` | `official-matched` (8) | [figma.md](providers/figma.md) |
+| `figma` — Figma REST API v1 | 44166 | `api.figma.com`, `www.figma.com` | `mcp.figma.emulators.local` | `official-matched` (10) | [figma.md](providers/figma.md) |
 
 ### Developer Tools, Incident Response & Customer Support
 
@@ -62,11 +62,11 @@ Git hosting, issue tracking, ITSM/KB, customer messaging, support desks, and on-
 
 | Provider | Port | Vendor Hosts | Remote MCP Host | MCP Parity (Tools) | Reference |
 |---|---:|---|---|---|---|
-| `github` — GitHub REST API | 44157 | `api.github.com`, `github.com`, `uploads.github.com` | `mcp.github.emulators.local` | `official-matched` (16) | [github.md](providers/github.md) |
+| `github` — GitHub REST API | 44157 | `api.github.com`, `github.com`, `uploads.github.com` | `mcp.github.emulators.local` | `official-matched` (18) | [github.md](providers/github.md) |
 | `gitlab` — GitLab REST API v4 | 44162 | `gitlab.com`, `api.gitlab.com` | `mcp.gitlab.emulators.local` | `custom-full` (12) | [gitlab.md](providers/gitlab.md) |
 | `bitbucket` — Bitbucket Cloud REST API 2.0 | 44163 | `bitbucket.org`, `api.bitbucket.org` | `mcp.bitbucket.emulators.local` | `custom-full` (10) | [bitbucket.md](providers/bitbucket.md) |
 | `linear` — Linear | 44121 | `api.linear.app`, `linear.app` | `mcp.linear.emulators.local` | `official-matched` (9) | [linear.md](providers/linear.md) |
-| `pagerduty` — PagerDuty Incident Management | 44161 | `api.pagerduty.com`, `events.pagerduty.com` | `mcp.pagerduty.emulators.local` | `official-matched` (12) | [pagerduty.md](providers/pagerduty.md) |
+| `pagerduty` — PagerDuty Incident Management | 44161 | `api.pagerduty.com`, `events.pagerduty.com` | `mcp.pagerduty.emulators.local` | `official-matched` (13) | [pagerduty.md](providers/pagerduty.md) |
 | `servicenow` — ServiceNow ITSM & Knowledge Base | 44164 | `halcyonadvisory.service-now.com`, `*.service-now.com` | `mcp.servicenow.emulators.local` | `custom-full` (10) | [servicenow.md](providers/servicenow.md) |
 | `zendesk` — Zendesk Support | 44120 | `halcyon.zendesk.com`, `*.zendesk.com`, `zendesk.com` | `mcp.zendesk.emulators.local` | `custom-full` (12) | [zendesk.md](providers/zendesk.md) |
 | `intercom` — Intercom Customer Messaging & Help Center | 44165 | `api.intercom.io`, `app.intercom.com` | `mcp.intercom.emulators.local` | `custom-full` (10) | [intercom.md](providers/intercom.md) |
@@ -77,11 +77,11 @@ Sales CRM, omnichannel SMS/voice/WhatsApp/Messenger, and e-commerce storefront/o
 
 | Provider | Port | Vendor Hosts | Remote MCP Host | MCP Parity (Tools) | Reference |
 |---|---:|---|---|---|---|
-| `salesforce` — Salesforce | 44105 | `login.salesforce.com`, `test.salesforce.com`, `halcyonadvisory.my.salesforce.com` (+3) | `mcp.salesforce.emulators.local` | `official-matched` (7) | [salesforce.md](providers/salesforce.md) |
-| `hubspot` — HubSpot CRM | 44113 | `api.hubapi.com`, `app.hubspot.com`, `api.hubspot.com` | `mcp.hubspot.emulators.local` | `official-matched` (8) | [hubspot.md](providers/hubspot.md) |
-| `twilio` — Twilio | 44108 | `api.twilio.com`, `messaging.twilio.com`, `verify.twilio.com` (+4) | `mcp.twilio.emulators.local` | `official-local-mirror` (7) | [twilio.md](providers/twilio.md) |
+| `salesforce` — Salesforce | 44105 | `login.salesforce.com`, `test.salesforce.com`, `halcyonadvisory.my.salesforce.com` (+3) | `mcp.salesforce.emulators.local` | `official-matched` (8) | [salesforce.md](providers/salesforce.md) |
+| `hubspot` — HubSpot CRM | 44113 | `api.hubapi.com`, `app.hubspot.com`, `api.hubspot.com` | `mcp.hubspot.emulators.local` | `official-matched` (10) | [hubspot.md](providers/hubspot.md) |
+| `twilio` — Twilio | 44108 | `api.twilio.com`, `messaging.twilio.com`, `verify.twilio.com` (+4) | `mcp.twilio.emulators.local` | `official-local-mirror` (197) | [twilio.md](providers/twilio.md) |
 | `meta` — Meta (WhatsApp + Messenger) | 44109 | `graph.facebook.com`, `www.facebook.com`, `facebook.com` (+4) | `mcp.meta.emulators.local` | `custom-full` (6) | [meta.md](providers/meta.md) |
-| `shopify` — Shopify Admin API | 44159 | `halcyonadvisory.myshopify.com`, `*.myshopify.com` | `mcp.shopify.emulators.local` | `official-matched` (12) | [shopify.md](providers/shopify.md) |
+| `shopify` — Shopify Admin API | 44159 | `halcyonadvisory.myshopify.com`, `*.myshopify.com` | `mcp.shopify.emulators.local` | `official-matched` (13) | [shopify.md](providers/shopify.md) |
 
 ### Payments, Accounting & Financial Services
 
@@ -89,16 +89,16 @@ Card processing, accounting ledgers, open banking, brokerage/trading, FX transfe
 
 | Provider | Port | Vendor Hosts | Remote MCP Host | MCP Parity (Tools) | Reference |
 |---|---:|---|---|---|---|
-| `stripe` — Stripe | 44110 | `api.stripe.com`, `files.stripe.com`, `uploads.stripe.com` (+5) | `mcp.stripe.emulators.local` | `official-matched` (12) | [stripe.md](providers/stripe.md) |
+| `stripe` — Stripe | 44110 | `api.stripe.com`, `files.stripe.com`, `uploads.stripe.com` (+5) | `mcp.stripe.emulators.local` | `official-matched` (15) | [stripe.md](providers/stripe.md) |
 | `quickbooks` — QuickBooks Online | 44111 | `quickbooks.api.intuit.com`, `sandbox-quickbooks.api.intuit.com`, `appcenter.intuit.com` (+6) | `mcp.quickbooks.emulators.local` | `custom-full` (10) | [quickbooks.md](providers/quickbooks.md) |
-| `xero` — Xero | 44112 | `api.xero.com`, `identity.xero.com`, `login.xero.com` (+1) | `mcp.xero.emulators.local` | `official-local-mirror` (10) | [xero.md](providers/xero.md) |
-| `square` — Square | 44140 | `connect.squareup.com`, `connect.squareupsandbox.com` | `mcp.square.emulators.local` | `official-matched` (8) | [square.md](providers/square.md) |
-| `plaid` — Plaid | 44142 | `sandbox.plaid.com`, `production.plaid.com` | `mcp.plaid.emulators.local` | `official-matched` (9) | [plaid.md](providers/plaid.md) |
+| `xero` — Xero | 44112 | `api.xero.com`, `identity.xero.com`, `login.xero.com` (+1) | `mcp.xero.emulators.local` | `official-local-mirror` (51) | [xero.md](providers/xero.md) |
+| `square` — Square | 44140 | `connect.squareup.com`, `connect.squareupsandbox.com` | `mcp.square.emulators.local` | `official-matched` (9) | [square.md](providers/square.md) |
+| `plaid` — Plaid | 44142 | `sandbox.plaid.com`, `production.plaid.com` | `mcp.plaid.emulators.local` | `official-matched` (10) | [plaid.md](providers/plaid.md) |
 | `wise` — Wise Platform | 44143 | `api.wise.com`, `api.wise-sandbox.com`, `api.transferwise.com` (+1) | `mcp.wise.emulators.local` | `custom-full` (9) | [wise.md](providers/wise.md) |
 | `moderntreasury` — Modern Treasury | 44146 | `app.moderntreasury.com` | `mcp.moderntreasury.emulators.local` | `custom-full` (9) | [moderntreasury.md](providers/moderntreasury.md) |
-| `alpaca` — Alpaca Paper Trading and Market Data | 44141 | `paper-api.alpaca.markets`, `data.alpaca.markets`, `app.alpaca.markets` (+1) | `mcp.alpaca.emulators.local` | `official-matched` (10) | [alpaca.md](providers/alpaca.md) |
+| `alpaca` — Alpaca Paper Trading and Market Data | 44141 | `paper-api.alpaca.markets`, `data.alpaca.markets`, `app.alpaca.markets` (+1) | `mcp.alpaca.emulators.local` | `official-matched` (11) | [alpaca.md](providers/alpaca.md) |
 | `questrade` — Questrade | 44145 | `login.questrade.com`, `practicelogin.questrade.com`, `api01.iq.questrade.com` (+3) | `mcp.questrade.emulators.local` | `custom-full` (8) | [questrade.md](providers/questrade.md) |
-| `alphavantage` — Alpha Vantage | 44144 | `www.alphavantage.co`, `alphavantage.co` | `mcp.alphavantage.emulators.local` | `official-matched` (6) | [alphavantage.md](providers/alphavantage.md) |
+| `alphavantage` — Alpha Vantage | 44144 | `www.alphavantage.co`, `alphavantage.co` | `mcp.alphavantage.emulators.local` | `official-matched` (11) | [alphavantage.md](providers/alphavantage.md) |
 
 ### Healthcare, Clinical LIS & Life Sciences
 
@@ -132,9 +132,9 @@ Virtual POSIX filesystem with WebDAV + mount table, real SSH-2.0/SFTP v3 TCP ser
 
 | Provider | Port | Vendor Hosts | Remote MCP Host | MCP Parity (Tools) | Reference |
 |---|---:|---|---|---|---|
-| `filesystem` — Virtual POSIX Filesystem & WebDAV | 44150 | `fs.halcyonadvisory.example`, `webdav.halcyonadvisory.example` | `mcp.filesystem.emulators.local` | `official-matched` (15) | [filesystem.md](providers/filesystem.md) |
+| `filesystem` — Virtual POSIX Filesystem & WebDAV | 44150 | `fs.halcyonadvisory.example`, `webdav.halcyonadvisory.example` | `mcp.filesystem.emulators.local` | `official-matched` (16) | [filesystem.md](providers/filesystem.md) |
 | `sftp` — SFTP Server & SFTPGo API | 44151 | `sftp.halcyonadvisory.example`, `api.sftp.halcyonadvisory.example` | `mcp.sftp.emulators.local` | `custom-full` (10) | [sftp.md](providers/sftp.md) |
-| `s3` — Amazon S3 / MinIO Object Storage | 44156 | `s3.amazonaws.com`, `*.s3.amazonaws.com`, `s3.us-east-1.amazonaws.com` (+2) | `mcp.s3.emulators.local` | `official-matched` (10) | [s3.md](providers/s3.md) |
+| `s3` — Amazon S3 / MinIO Object Storage | 44156 | `s3.amazonaws.com`, `*.s3.amazonaws.com`, `s3.us-east-1.amazonaws.com` (+2) | `mcp.s3.emulators.local` | `official-matched` (11) | [s3.md](providers/s3.md) |
 
 ### Legal, Insurance, Education & Compliance
 

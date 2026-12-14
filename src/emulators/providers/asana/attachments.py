@@ -110,7 +110,9 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
             },
         )
         await emit(ctx, grant, row, "added")
-        return JSONResponse({"data": c.render(request, ctx, grant, row, brief=True)}, status_code=201)
+        return JSONResponse(
+            {"data": c.render(request, ctx, grant, row, brief=True)}, status_code=201 if task_gid else 200
+        )
 
     @app.get(c.BASE + "/attachments/{attachment_gid}")
     async def retrieve(attachment_gid: str, request: Request) -> dict[str, Any]:

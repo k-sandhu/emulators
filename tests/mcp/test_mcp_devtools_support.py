@@ -713,6 +713,21 @@ async def test_pagerduty_mcp_end_to_end(make_client: Any) -> None:
             },
         )
         assert note["note"]["content"] == "Mitigation started via PagerDuty MCP."
+        second = await _call_tool(
+            client,
+            base,
+            "add_note_to_incident",
+            {
+                "incident_id": inc_id,
+                "content": "Investigating",
+                "from_email": "arjun.mehta@halcyonadvisory.example",
+            },
+        )
+        assert second["note"]["content"] == "Investigating"
+        filtered = await _call_tool(
+            client, base, "list_incidents", {"query_model": {"statuses": ["triggered"]}}
+        )
+        assert all(i["status"] == "triggered" for i in filtered["incidents"])
 
         acked = await _call_tool(
             client,

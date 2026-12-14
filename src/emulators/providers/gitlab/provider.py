@@ -51,6 +51,7 @@ class EncodedSlashMiddleware:
 
 class GitLab(Provider):
     name = "gitlab"
+    defer_routes = True
     title = "GitLab REST API v4"
     default_port = 44162
     hosts = ("gitlab.com", "api.gitlab.com")

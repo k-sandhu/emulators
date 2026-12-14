@@ -225,8 +225,10 @@ Google-only hub; cross-system regression coverage lives in
 
 ## Known gaps
 
-- Sheets exposes a single `Sheet1` tab and cell-address A1 ranges; formulas are stored as text,
-  without evaluation, and formatting, structural changes and open-ended ranges are not implemented.
+- Sheets supports a single Sheet1 tab. USER_ENTERED arithmetic, A1 references, SUM, MIN, MAX and
+  AVERAGE recalculate on reads and exports. FORMULA returns the original expression. RAW keeps
+  strings literal. Unsupported expressions return an error value. Formatting, structural changes,
+  cross-sheet references and open-ended ranges remain unsupported.
 - Slides supports blank slides, text boxes, text insertion and replacement only. Layouts, styling, images,
   target revision rebasing, and most request types are unsupported; exported PPTX retains text but may not
   preserve slide layout or count.

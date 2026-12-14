@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import uuid4
 
 from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
 
 from emulators.core.provider import Provider, ProviderContext
 from emulators.core.store import Record
@@ -67,22 +69,42 @@ class Shopify(Provider):
             request: Request,
             call_next: Callable[[Request], Awaitable[Response]],
         ) -> Response:
-            response = await call_next(request)
             path = request.url.path.removeprefix(request.scope.get("root_path", ""))
+            if path.startswith(("/_emulator", "/admin/oauth")) or path.endswith("/graphql.json"):
+                return await call_next(request)
+            token = auth._extract_token(request)
+            grant = ctx.tokens.resolve(token)
+            if token and token == ctx.setting("ACCESS_TOKEN", DEFAULT_ACCESS_TOKEN):
+                client_id = DEFAULT_CLIENT_ID
+            elif grant:
+                client_id = grant.client_id
+            else:
+                response = await call_next(request)
+                response.headers.setdefault("X-Request-Id", str(uuid4()))
+                response.headers.setdefault("X-Shopify-API-Version", API_VERSION)
+                return response
+            shop = ctx.store.collection("shop").get("shop") or {}
+            factor = 10 if shop.get("plan_name") in ("enterprise", "shopify_plus") else 1
+            limit = BUCKET_LIMIT * factor
+            leak = BUCKET_LEAK_PER_SEC * factor
+            now = round(ctx.clock.now().timestamp() * 1_000_000)
+            limits = ctx.store.collection("_rate_limits")
+            key = f"{shop.get('id')}:{client_id}"
+            bucket = limits.get(key)
+            used = max(0.0, bucket["used"] - max(0, now - bucket["ts"]) * leak / 1_000_000) if bucket else 0.0
+            if used + 1 > limit:
+                response = JSONResponse(
+                    error_body(429, "", "Exceeded API call limit. Please wait before retrying."),
+                    status_code=429,
+                    headers={"Retry-After": str(math.ceil((used + 1 - limit) / leak * 1000) / 1000)},
+                )
+            else:
+                used += 1
+                limits.put({"id": key, "used": used, "ts": now})
+                response = await call_next(request)
             response.headers.setdefault("X-Request-Id", str(uuid4()))
             response.headers.setdefault("X-Shopify-API-Version", API_VERSION)
-            if not path.startswith("/_emulator") and not path.startswith("/admin/oauth"):
-                now_ts = ctx.clock.now().timestamp()
-                limits = ctx.store.collection("_rate_limits")
-                bucket = limits.get("default")
-                if bucket is None:
-                    used = 1
-                else:
-                    elapsed = max(0.0, now_ts - float(bucket["ts"]))
-                    leaked = int(elapsed * BUCKET_LEAK_PER_SEC)
-                    used = min(BUCKET_LIMIT, max(0, int(bucket["used"]) - leaked) + 1)
-                limits.put({"id": "default", "used": used, "ts": now_ts})
-                response.headers["X-Shopify-Shop-Api-Call-Limit"] = f"{used}/{BUCKET_LIMIT}"
+            response.headers["X-Shopify-Shop-Api-Call-Limit"] = f"{math.ceil(used)}/{limit}"
             return response
 
         auth.build_auth_routes(app, ctx)

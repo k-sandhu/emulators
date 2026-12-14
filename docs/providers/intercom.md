@@ -99,3 +99,7 @@ Available at `GET|POST /_emulator/mcp` (`officialStatus: "custom-full"`, `matche
 - Companies (`/companies`), Tags (`/tags`), Segments (`/segments`), Data Events (`/events`), and Data Export jobs (`/export/*`) are not implemented.
 - Conversation attachments are stored as URL references rather than binary uploads.
 - Multi-locale Help Center translation management beyond the default `en` locale is simplified.
+
+## Compatibility notes
+
+The 2.11 responses include pagination size, article conversation counts, conversation participants and topics, and ticket type metadata. Conversation creation returns the initial user message and conversation_id.

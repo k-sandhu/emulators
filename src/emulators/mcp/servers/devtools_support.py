@@ -21,6 +21,7 @@ from emulators.mcp.protocol import (
     McpServerSpec,
     McpTool,
 )
+from emulators.mcp.servers._tools import alias, tool
 
 # ---------------------------------------------------------------------------
 # Shared helpers
@@ -64,7 +65,7 @@ _GITHUB_HOST = "api.github.com"
 
 
 async def _github_headers(call: McpCallContext) -> dict[str, str]:
-    if call.user:
+    if call.user or call.access_token:
         token = await call.bearer_token(user=call.user, app_only=False, host=_GITHUB_HOST)
     else:
         token = call.ctx.setting("TOKEN", "ghp_halcyon_local") or "ghp_halcyon_local"
@@ -889,6 +890,9 @@ async def _linear_list_issues(call: McpCallContext, args: dict[str, Any]) -> Any
         flt["team"] = {"id": team_id}
     if args.get("query"):
         flt["title"] = {"contains": str(args["query"])}
+    if args.get("completedAt"):
+        value = args["completedAt"]
+        flt["completedAt"] = value if isinstance(value, dict) else {"gte": value}
     query = """
     query ListIssues($first: Int, $after: String, $filter: IssueFilter) {
       issues(first: $first, after: $after, filter: $filter) {
@@ -900,6 +904,7 @@ async def _linear_list_issues(call: McpCallContext, args: dict[str, Any]) -> Any
           priority
           priorityLabel
           url
+          completedAt
           createdAt
           updatedAt
           team {
@@ -1011,6 +1016,7 @@ async def _linear_create_issue(call: McpCallContext, args: dict[str, Any]) -> An
           priority
           priorityLabel
           url
+          completedAt
           createdAt
           team {
             id
@@ -1209,6 +1215,18 @@ LINEAR_SPEC = McpServerSpec(
             input_schema={
                 "type": "object",
                 "properties": {
+                    "completedAt": {
+                        "oneOf": [
+                            {"type": "string"},
+                            {
+                                "type": "object",
+                                "properties": {
+                                    k: {"type": "string"} for k in ("gt", "gte", "lt", "lte", "eq")
+                                },
+                                "additionalProperties": False,
+                            },
+                        ]
+                    },
                     "team": {"type": "string", "description": "Team key or ID."},
                     "query": {"type": "string", "description": "Title substring filter."},
                     "first": {"type": "integer"},
@@ -1329,7 +1347,7 @@ _SHOPIFY_PREFIX = "/admin/api/2024-10"
 
 
 async def _shopify_headers(call: McpCallContext) -> dict[str, str]:
-    if call.user:
+    if call.user or call.access_token:
         token = await call.bearer_token(user=call.user, app_only=False, host=_SHOPIFY_HOST)
     else:
         token = call.ctx.setting("ACCESS_TOKEN", "shpat_halcyon_local") or "shpat_halcyon_local"
@@ -1355,6 +1373,16 @@ async def _shopify_call(
         params=params,
         json_body=json_body,
         headers=headers,
+    )
+
+
+async def _shopify_graphql(call: McpCallContext, args: dict[str, Any]) -> Any:
+    return await call.api_json(
+        "POST",
+        "/admin/api/2026-10/graphql.json",
+        host=_SHOPIFY_HOST,
+        headers=await _shopify_headers(call),
+        json_body=args,
     )
 
 
@@ -1577,14 +1605,29 @@ SHOPIFY_SPEC = McpServerSpec(
     official_status="official-matched",
     official_reference="Shopify Admin MCP Server (products, inventory, orders, fulfillments, customers)",
     official_notes=(
-        "Matches Shopify Admin MCP Server capabilities for shop profile, locations, products, "
-        "inventory levels, customers, orders, fulfillments, and draft orders via Admin REST API 2024-10."
+        "Admin REST workflows plus shop and product GraphQL operations. "
+        "The admin_graphql tool is a local adapter. Hosted tool schemas remain unverified."
     ),
     instructions=(
         "Use Shopify Admin MCP tools to inspect the storefront, manage catalog products and stock levels, "
         "search customers, create orders, and fulfill shipments."
     ),
     tools=[
+        McpTool(
+            name="admin_graphql",
+            description="Run an Admin GraphQL shop or product operation against this store.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "variables": {"type": "object"},
+                    "operationName": {"type": "string"},
+                },
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+            handler=_shopify_graphql,
+        ),
         McpTool(
             name="get_shop",
             description="Retrieve the Shopify store profile and configuration.",
@@ -2384,6 +2427,7 @@ async def _pd_list_oncalls(call: McpCallContext, args: dict[str, Any]) -> Any:
 
 
 async def _pd_list_incidents(call: McpCallContext, args: dict[str, Any]) -> Any:
+    args = args.get("query_model", args)
     params = _pd_page_params(args)
     params["incident_key"] = args.get("incident_key")
     params["since"] = args.get("since")
@@ -2843,6 +2887,79 @@ PAGERDUTY_SPEC = McpServerSpec(
         ),
     ],
 )
+
+
+async def _issue_read(call: McpCallContext, args: dict[str, Any]) -> Any:
+    path = (
+        f"/repos/{quote(args['owner'], safe='')}/{quote(args['repo'], safe='')}/issues/{args['issue_number']}"
+    )
+    suffix = {"get": "", "get_comments": "/comments", "get_labels": "/labels"}[args["method"]]
+    return await _github_call(
+        call, "GET", path + suffix, params={"page": args.get("page"), "per_page": args.get("perPage")}
+    )
+
+
+async def _issue_write(call: McpCallContext, args: dict[str, Any]) -> Any:
+    if args["method"] == "create":
+        if not args.get("title"):
+            raise ValueError("Create requires a title.")
+        return await _github_create_issue(call, args)
+    if not args.get("issue_number"):
+        raise ValueError("Update requires an issue number.")
+    path = (
+        f"/repos/{quote(args['owner'], safe='')}/{quote(args['repo'], safe='')}/issues/{args['issue_number']}"
+    )
+    body = {
+        k: v
+        for k, v in args.items()
+        if k in ("title", "body", "state", "state_reason", "labels", "assignees", "milestone")
+    }
+    return await _github_call(call, "PATCH", path, json_body=body)
+
+
+_issue_fields = {
+    "owner": {"type": "string"},
+    "repo": {"type": "string"},
+    "issue_number": {"type": "integer", "minimum": 1},
+}
+GITHUB_SPEC.tools.extend(
+    [
+        tool(
+            "issue_read",
+            "Read a repository issue, comments or labels.",
+            _issue_read,
+            {
+                **_issue_fields,
+                "method": {"enum": ["get", "get_comments", "get_labels"]},
+                "page": {"type": "integer"},
+                "perPage": {"type": "integer"},
+            },
+            "owner",
+            "repo",
+            "method",
+            "issue_number",
+        ),
+        tool(
+            "issue_write",
+            "Create or update a repository issue.",
+            _issue_write,
+            {
+                **_issue_fields,
+                **alias(GITHUB_SPEC, "create_issue", "issue_write").input_schema["properties"],
+                "method": {"enum": ["create", "update"]},
+                "state": {"enum": ["open", "closed"]},
+                "state_reason": {"type": "string"},
+            },
+            "owner",
+            "repo",
+            "method",
+        ),
+    ]
+)
+_incidents = next(t for t in PAGERDUTY_SPEC.tools if t.name == "list_incidents")
+_filters = _incidents.input_schema["properties"]
+_filters["query_model"] = {"type": "object", "properties": dict(_filters), "additionalProperties": False}
+PAGERDUTY_SPEC.tools.append(alias(PAGERDUTY_SPEC, "create_incident_note", "add_note_to_incident"))
 
 
 SPECS: dict[str, McpServerSpec] = {

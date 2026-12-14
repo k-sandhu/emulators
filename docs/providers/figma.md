@@ -84,7 +84,7 @@ All team, project, file, comment, version, and webhook routes **fail closed** wi
 
 Registered at `/_emulator/mcp` (and `emulators mcp figma`) with `matches_official=True`, `official_status="official-matched"`, and reference `https://developers.figma.com/docs/figma-mcp-server/`:
 
-- **Tools (8)**: `get_me`, `list_team_projects`, `list_project_files`, `get_file`, `get_file_nodes`, `get_file_comments`, `post_file_comment`, `get_file_versions`.
+- **Tools (10)** include `whoami`, `get_design_context`, `get_me`, `list_team_projects`, `list_project_files`, `get_file`, `get_file_nodes`, `get_file_comments`, `post_file_comment`, `get_file_versions`.
 - **Resources (1)**: `figma://teams` (plus standard emulator info and MCP compatibility resources).
 - **Prompts (1)**: `design_review`.
 
@@ -93,3 +93,12 @@ Registered at `/_emulator/mcp` (and `emulators mcp figma`) with `matches_officia
 - Read-only node trees: Figma's REST API itself is read-only for document geometry (mutations happen via the Plugin API); document nodes can still be modified for test setup via `PUT /_emulator/state/files`.
 - Image exports (`/v1/images/{file_key}`) return URLs pointing to the 1x1 placeholder PNG thumbnail rather than rasterizing vector geometry.
 - Variables API (`/v1/files/{key}/variables`), Dev Mode annotations, comment reactions CRUD, and team component/style library publish endpoints are not implemented.
+
+## Compatibility notes
+
+Team webhooks include context, context_id and plan_api_id. Canvas nodes include prototypeDevice. At the depth boundary, containers retain an empty children array. The native design context tool returns node metadata without generating component code.
+
+## Limit scenarios
+
+See the [usage profile table](../howto/rate-limits.md) for the optional `USAGE_PLAN`
+settings, supported operations and assumptions for this provider.

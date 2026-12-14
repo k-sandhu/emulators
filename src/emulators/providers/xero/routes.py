@@ -422,7 +422,7 @@ def build(app: FastAPI, ctx: ProviderContext) -> None:
         credit.pop("FullyPaidOnDate", None)
         stamp(ctx, credit)
         settle(ctx, tenant, find(ctx, "Invoices", tenant, allocation["Invoice"]["InvoiceID"]))
-        return Response(status_code=204)
+        return JSONResponse({**public(allocation), "IsDeleted": True})
 
     @app.get(BASE + "/{resource}")
     async def listing(request: Request, resource: str) -> dict[str, Any]:

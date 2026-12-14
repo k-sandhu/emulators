@@ -135,7 +135,7 @@ transaction date string companions.
 | GET, PUT, POST | `/BankTransfers` | Create between distinct USD bank accounts; POST deletion by ID or batch; both transaction-side IDs exposed |
 | GET, PUT, POST | `/CreditNotes` | AR/AP credits; individual GET/POST |
 | PUT | `/CreditNotes/{id}/Allocations` | Validate contact/type/date, available credit, and invoice outstanding |
-| DELETE | `/CreditNotes/{id}/Allocations/{allocationId}` | Remove allocation and reopen invoice |
+| DELETE | `/CreditNotes/{id}/Allocations/{allocationId}` | Return the deleted allocation with IsDeleted set to true and reopen the invoice |
 | GET, PUT, POST | `/ManualJournals` | Balanced NoTax journals; individual GET/POST; DRAFT/POSTED/VOIDED/DELETED |
 | GET, PUT, POST | `/Quotes` | Proposals; individual GET/POST; DRAFT/SENT/ACCEPTED/DECLINED/INVOICED/DELETED |
 | GET, PUT | `/TrackingCategories` | Department/Office; two active categories, including reactivation; individual GET/POST/DELETE |
@@ -208,8 +208,8 @@ and `HasValidationErrors` for other entities. `SummarizeErrors` also accepts low
 scoped by client, tenant, method, and path. Changing body or query parameters under
 the same key is rejected.
 OAuth form credentials and tokens are redacted before entering the request journal.
-Unknown resources return a plain-text 404. Per-tenant limits are 60/minute and
-5,000/day; the app minute limit is 10,000. Accounting responses expose
+Unknown resources return a plain-text 404. Each app and tenant pair has 60 calls per minute and 5,000 per day, or 1,000 daily for
+[configured Starter clients](../howto/rate-limits.md). The app minute limit is 10,000. Accounting responses expose
 `X-MinLimit-Remaining`, `X-DayLimit-Remaining`, and `X-AppMinLimit-Remaining`;
 exhaustion returns 429 and `Retry-After`, using the controllable hub clock. Responses
 include `xero-correlation-id`, including authentication/validation errors and injected

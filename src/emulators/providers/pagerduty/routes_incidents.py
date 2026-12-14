@@ -944,7 +944,7 @@ def register_incident_routes(app: FastAPI, ctx: ProviderContext) -> None:
             resource_type="incident_note",
             request=request,
         )
-        return JSONResponse({"note": render_wire(note_rec, request, ctx)}, status_code=201)
+        return JSONResponse({"note": render_wire(note_rec, request, ctx)})
 
     # -- Alerts & Log Entries -------------------------------------------------
 
@@ -1017,7 +1017,7 @@ def register_incident_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     # -- Snooze & Merge -------------------------------------------------------
 
-    @app.post("/incidents/{incident_id}/snooze")
+    @app.post("/incidents/{incident_id}/snooze", status_code=201)
     async def snooze_incident(incident_id: str, request: Request, payload: Record = Body(...)) -> Record:
         auth = require_auth(request, ctx)
         require_write(auth)

@@ -416,3 +416,7 @@ name. Valid sync state and upload-email options persist and are available throug
 the usual `fields` projection. HTTP regressions are in
 `tests/providers/box/test_review_creation.py`; the official `box-sdk-gen` suite verifies
 the same options through its generated create/retrieve methods.
+
+## Compatibility notes
+
+Shared links include the nullable one_time_passcode field. The native MCP server can upload text and list file versions.

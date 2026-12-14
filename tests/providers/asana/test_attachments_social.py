@@ -23,7 +23,7 @@ async def test_attachment_multipart_binary_ranges_acl_delete_and_expiry(
         data={"parent": row["gid"]},
         files={"file": (quote("evidence 雪.bin"), content, "application/octet-stream")},
     )
-    assert response.status_code == 201, response.text
+    assert response.status_code == 200, response.text
     attachment = response.json()["data"]
     assert set(attachment) == {"gid", "resource_type", "name"} and attachment["name"] == "evidence 雪.bin"
     aid = attachment["gid"]

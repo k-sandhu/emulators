@@ -10,6 +10,7 @@ from emulators.core.clock import isoformat_z
 from emulators.core.provider import ProviderContext
 from emulators.core.store import Record
 
+from . import admin_graphql
 from .auth import authenticate
 from .common import (
     API_PREFIX,
@@ -440,3 +441,5 @@ def build_shop_routes(app: FastAPI, ctx: ProviderContext) -> None:
                     levels_coll.delete(level_key(inv_id, int(lvl["location_id"])))
         await emit_event(ctx, "products/delete", {"id": product_id})
         return {}
+
+    admin_graphql.register(app, ctx, create_product, update_product)

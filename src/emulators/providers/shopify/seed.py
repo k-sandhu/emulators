@@ -71,6 +71,15 @@ def seed(ctx: ProviderContext) -> None:
     primary_location_id = loc_id_by_wh[world.warehouses[0].id] if world.warehouses else 61000001
 
     # 2. Shop
+    plan = ctx.setting("PLAN", "shopify_plus")
+    display = {
+        "basic": "Basic Shopify",
+        "advanced": "Advanced Shopify",
+        "shopify_plus": "Shopify Plus",
+        "enterprise": "Shopify for enterprise",
+    }
+    if plan not in display:
+        raise ValueError("Unsupported Shopify PLAN")
     hq_office = world.offices[0] if world.offices else None
     org = world.org
     ctx.store.collection("shop").put_as(
@@ -102,8 +111,8 @@ def seed(ctx: ProviderContext) -> None:
             "weight_unit": "oz",
             "primary_location_id": primary_location_id,
             "shop_owner": world.active_employees[0].display_name if world.active_employees else org.name,
-            "plan_name": "enterprise",
-            "plan_display_name": "Shopify Plus",
+            "plan_name": plan,
+            "plan_display_name": display[plan],
             "taxes_included": False,
             "tax_shipping": None,
             "created_at": f"{org.founded.isoformat()}T00:00:00Z",

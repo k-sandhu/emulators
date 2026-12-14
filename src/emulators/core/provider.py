@@ -30,6 +30,7 @@ from emulators.core.webhooks import WebhookDispatcher
 
 if TYPE_CHECKING:
     from emulators.core.hub import EmulatorHub
+    from emulators.core.usage import Usage
     from emulators.world.model import World
 
 ActionHandler = Callable[["ProviderContext", dict[str, Any]], Awaitable[Any] | Any]
@@ -57,6 +58,7 @@ class ProviderContext:
     last_host_mode: bool = False
     last_proto: str = "https"
     last_port: str = ""
+    usage: Usage | None = None
 
     @property
     def signing_key(self) -> SigningKey:
@@ -130,6 +132,8 @@ class Provider:
     hosts: tuple[str, ...] = ()
     #: Dedicated port when running one listener per provider.
     default_port: int = 0
+    # Only route-only builders may opt in. Some providers install journals or webhook dispatchers.
+    defer_routes: bool = False
     description: str = ""
     #: Shown by ``/_emulator/info`` and ``emulators info``: well-known test credentials.
     credentials: dict[str, Any] = {}

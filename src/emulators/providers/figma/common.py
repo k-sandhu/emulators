@@ -181,7 +181,8 @@ def prune_node(node: dict[str, Any], depth: int | None) -> dict[str, Any]:
     if depth is None:
         return copy.deepcopy(node)
     if depth <= 0:
-        return {k: copy.deepcopy(v) for k, v in node.items() if k != "children"}
+        # Containers retain the required array at the cut-off, with no descendants.
+        return {k: [] if k == "children" else copy.deepcopy(v) for k, v in node.items()}
     out: dict[str, Any] = {}
     for k, v in node.items():
         if k == "children" and isinstance(v, list):

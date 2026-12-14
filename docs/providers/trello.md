@@ -212,10 +212,11 @@ not Trello vendor endpoints.
   every nested-resource parameter and all production validation messages are not modeled.
   Unimplemented write parameters may be ignored or explicitly rejected; they are not
   advertised as supported in the endpoint table.
-- Rate limits are injected faults, without automatic counting. Injected 429 responses
-  use the documented JSON `API_TOKEN_LIMIT_EXCEEDED` envelope; ordinary authentication,
-  permission and validation failures remain plain text. No production quota counters
-  or rate-limit remaining headers are synthesized.
+- Enable the [standard usage profile](../howto/rate-limits.md) for key, token and
+  member-route budgets. A single provider instance represents one static app key.
+  Injected 429 responses use the JSON `API_TOKEN_LIMIT_EXCEEDED` envelope.
+  Ordinary authentication, permission and validation failures remain plain text.
+  The emulator omits vendor-specific remaining-count headers.
 
 ## References and verification
 

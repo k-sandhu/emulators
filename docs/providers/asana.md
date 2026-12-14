@@ -37,7 +37,7 @@ attachments inherit their parent resource's permissions.
 
 ## Endpoints
 
-All resource paths below are relative to `/api/1.0`. Creates return 201; ordinary
+All resource paths below are relative to `/api/1.0`. Creates generally return 201. The object attachment upload returns 200. Ordinary
 reads, updates, relationship actions, and deletes return 200. Deletes return
 `{"data":{}}`.
 
@@ -261,3 +261,8 @@ uv run --frozen --with asana pytest tests/sdk/test_asana_sdk.py -q
 - [Attachment upload](https://developers.asana.com/reference/createattachmentforobject),
   [webhook creation](https://developers.asana.com/reference/createwebhook), and
   [webhook delivery guide](https://developers.asana.com/docs/webhooks-guide).
+
+## Limit scenarios
+
+See the [usage profile table](../howto/rate-limits.md) for the optional `USAGE_PLAN`
+settings, supported operations and assumptions for this provider.

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import math
 from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import uuid4
 
 from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
 
+from emulators.core.auth import bearer_token
 from emulators.core.provider import Provider, ProviderContext
 from emulators.core.store import Record
 
@@ -52,19 +56,36 @@ class ShipBob(Provider):
             request: Request,
             call_next: Callable[[Request], Awaitable[Response]],
         ) -> Response:
-            response = await call_next(request)
             path = request.url.path.removeprefix(request.scope.get("root_path", ""))
+            if path.startswith(("/_emulator", "/oauth")):
+                return await call_next(request)
+            token = bearer_token(request)
+            grant = ctx.tokens.resolve(token)
+            if token and token == ctx.setting("API_KEY", "sb_pat_local"):
+                key = "pat"
+            elif grant:
+                key = json.dumps([grant.client_id, grant.user_id])
+            else:
+                response = await call_next(request)
+                response.headers.setdefault("X-Request-Id", str(uuid4()))
+                return response
+            now = ctx.clock.now().timestamp()
+            limits = ctx.store.collection("_rate_limits")
+            bucket = limits.get(key)
+            recent = [t for t in bucket["times"] if now - t < 60] if bucket else []
+            if len(recent) >= RATE_LIMIT_PER_MINUTE:
+                response = JSONResponse(
+                    error_body(429, "TooManyRequests", "Too many requests."),
+                    status_code=429,
+                    headers={"Retry-After": str(math.ceil(recent[0] + 60 - now))},
+                )
+            else:
+                recent.append(now)
+                limits.put({"id": key, "times": recent})
+                response = await call_next(request)
             response.headers.setdefault("X-Request-Id", str(uuid4()))
-            if not path.startswith("/_emulator"):
-                now = ctx.clock.timestamp()
-                limits = ctx.store.collection("_rate_limits")
-                bucket = limits.get("default")
-                if bucket is None or now >= int(bucket["reset"]):
-                    bucket = limits.put({"id": "default", "used": 0, "reset": now + 60})
-                bucket["used"] = int(bucket["used"]) + 1
-                remaining = max(0, RATE_LIMIT_PER_MINUTE - int(bucket["used"]))
-                response.headers["X-Rate-Limit-Limit"] = str(RATE_LIMIT_PER_MINUTE)
-                response.headers["X-Rate-Limit-Remaining"] = str(remaining)
+            response.headers["X-Rate-Limit-Limit"] = str(RATE_LIMIT_PER_MINUTE)
+            response.headers["X-Rate-Limit-Remaining"] = str(RATE_LIMIT_PER_MINUTE - len(recent))
             return response
 
         auth.build_auth_routes(app, ctx)

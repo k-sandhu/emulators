@@ -42,9 +42,7 @@ async def test_auth_headers_wildcard_host_and_error_envelope(make_client) -> Non
         # Valid static X-Shopify-Access-Token + rate limit header
         r = await client.get(f"{API}/shop.json", headers=TOKEN_HDR)
         assert r.status_code == 200
-        assert r.headers.get("X-Shopify-Shop-Api-Call-Limit") == "3/40" or r.headers.get(
-            "X-Shopify-Shop-Api-Call-Limit", ""
-        ).endswith("/40")
+        assert r.headers["X-Shopify-Shop-Api-Call-Limit"] == "1/400"
         shop = r.json()["shop"]
         assert shop["name"] == "Halcyon Advisory Group"
         assert shop["currency"] == "USD"
@@ -79,7 +77,7 @@ async def test_env_access_token_override(monkeypatch: pytest.MonkeyPatch) -> Non
             headers={"X-Shopify-Access-Token": "shpat_custom_env_override"},
         )
         assert r_new.status_code == 200
-        assert r_new.headers["X-Shopify-Shop-Api-Call-Limit"] == "2/40"
+        assert r_new.headers["X-Shopify-Shop-Api-Call-Limit"] == "1/400"
 
 
 @pytest.mark.asyncio

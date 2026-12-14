@@ -418,6 +418,7 @@ def seed_usergroups(ctx: ProviderContext, mapping: dict[str, str], channels: dic
                 "date_create": created,
                 "date_update": created,
                 "date_delete": 0,
+                "deleted_by": "",
                 "auto_type": None,
                 "auto_provision": False,
                 "enterprise_subteam_id": "",

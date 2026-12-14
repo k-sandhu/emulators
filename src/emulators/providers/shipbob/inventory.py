@@ -245,6 +245,7 @@ def record_ledger(
     reference_type: str | None = None,
     reference_id: int | str | None = None,
     actor: str = "system",
+    created_date: str | None = None,
 ) -> Record:
     """Append an immutable inventory ledger entry."""
     lid = next_int_id(ctx, "ledger", start=1)
@@ -265,7 +266,7 @@ def record_ledger(
         "reference_type": reference_type,
         "reference_id": reference_id,
         "actor": actor,
-        "created_date": isoformat_z(ctx.clock.now()),
+        "created_date": created_date or isoformat_z(ctx.clock.now()),
     }
     ctx.store.collection("inventory_ledger").put(entry)
     return entry

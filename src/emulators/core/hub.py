@@ -46,6 +46,7 @@ from emulators.core.middleware import FaultInjector, RequestJournal
 from emulators.core.profiles import PROFILES, expand_provider_selection
 from emulators.core.provider import Provider, ProviderContext, env_settings
 from emulators.core.store import BlobStore, Store
+from emulators.core.usage import Usage
 from emulators.core.webhooks import WebhookDispatcher
 
 DEFAULT_SEED = "emulators"
@@ -128,7 +129,8 @@ class EmulatorHub:
             available = {name: available[name] for name in wanted}
         self.providers = available
         self.contexts: dict[str, ProviderContext] = {}
-        self.apps: dict[str, Any] = {}
+        self._apps: dict[str, Any] = {}
+        self._pending_apps: list[str] = []
         blobs = BlobStore()
         for name, provider in self.providers.items():
             store = Store(blobs)
@@ -164,7 +166,12 @@ class EmulatorHub:
             self.contexts[name] = ctx
             self._settings[name] = dict(merged)
             self._seed(name)
-            self.apps[name] = build_provider_app(ctx)
+            ctx.usage = Usage.configured(ctx)
+            if provider.defer_routes:
+                self._pending_apps.append(name)
+                self._apps[name] = None
+            else:
+                self._apps[name] = build_provider_app(ctx)
         for pack_name in self._data_packs:
             if pack_name not in BUILTIN_DATA_PACKS:
                 raise ValueError(f"unknown data pack {pack_name!r}; available: {sorted(BUILTIN_DATA_PACKS)}")
@@ -199,12 +206,17 @@ class EmulatorHub:
                 ctx.settings.update(self._settings[provider_name])
                 ctx.journal.clear()
                 ctx.faults.clear()
+                if ctx.usage:
+                    ctx.usage.reset()
 
     def context(self, name: str) -> ProviderContext:
         return self.contexts[name]
 
     def provider_for_host(self, host: str) -> str | None:
         host = host.lower().split(":")[0]
+        if host.startswith("mcp.") and host.endswith(".emulators.local"):
+            name = host[4 : -len(".emulators.local")]
+            return name if name in self.providers else None
         for name, provider in self.providers.items():
             if provider.matches_host(host):
                 return name
@@ -214,6 +226,17 @@ class EmulatorHub:
         return {name: list(p.hosts) for name, p in self.providers.items()}
 
     # -- routing ---------------------------------------------------------------------
+    @property
+    def apps(self) -> dict[str, Any]:
+        """Data-only consumers can inspect seeds without constructing FastAPI routes."""
+        if self._pending_apps:
+            with self._lock:
+                while self._pending_apps:
+                    name = self._pending_apps[-1]
+                    self._apps[name] = build_provider_app(self.contexts[name])
+                    self._pending_apps.pop()
+        return self._apps
+
     @property
     def gateway(self) -> Starlette:
         if self._gateway is None:
@@ -369,6 +392,11 @@ class EmulatorHub:
                 if name is not None:
                     await hub.apps[name](scope, receive, send)
                     return
+                # A signed service-root request cannot follow Starlette's slash redirect.
+                # Match the mounted root internally while preserving the original signing path.
+                path = scope.get("path", "")
+                if path.startswith("/") and path[1:] in hub.apps:
+                    scope = {**scope, "path": path + "/", "emulators.original_path": path}
             elif scope["type"] == "lifespan":
                 await prefix_app(scope, receive, send)
                 return
