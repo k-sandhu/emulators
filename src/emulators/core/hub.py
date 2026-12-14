@@ -26,7 +26,7 @@ from typing import Any
 import httpx
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse
+from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
 from emulators.core.app import build_provider_app
@@ -285,11 +285,6 @@ class EmulatorHub:
         async def health(request: Request) -> JSONResponse:
             return JSONResponse({"status": "ok", "providers": list(hub.providers)})
 
-        async def console(request: Request) -> HTMLResponse:
-            from importlib.resources import files
-
-            return HTMLResponse(files("emulators.core").joinpath("console.html").read_text(encoding="utf-8"))
-
         async def mcp_catalog(request: Request) -> JSONResponse:
             from emulators.mcp.registry import list_mcp_catalog
 
@@ -351,13 +346,15 @@ class EmulatorHub:
                 }
             )
 
+        from emulators.core.ui_routes import ui_routes
+
         routes: list[Any] = [
             Route("/", index),
             Route("/_emulator", index),
             Route("/_emulator/health", health),
             Route("/_emulator/reset", reset_all, methods=["POST"]),
             Route("/_emulator/clock", clock, methods=["GET", "POST"]),
-            Route("/_emulator/ui", console),
+            *ui_routes(hub),
             Route("/_emulator/mcp", mcp_catalog),
             Route("/_emulator/profiles", profiles_view),
             Route("/_emulator/data-packs", data_packs_view),

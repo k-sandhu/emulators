@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Emulators Workbench</title>
+  <link rel="stylesheet" href="./ui/assets/styles.css" id="wb-css">
+  <script>
+    (function () {
+      const base = location.pathname.replace(/\/_emulator\/ui\/?$/, "");
+      document.getElementById("wb-css").href = base + "/_emulator/ui/assets/styles.css";
+      const saved = localStorage.getItem("emulators-theme");
+      const pref = saved || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      document.documentElement.dataset.theme = pref;
+    })();
+  </script>
+</head>
+<body>
+  <div class="app-shell" id="app">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="icon-btn mobile-only" id="toggleSidebar" aria-label="Toggle navigation" title="Toggle navigation"></button>
+        <a href="#overview" class="brand" id="brandLink">
+          <span class="brand-mark" id="brandIcon"></span>
+          <span class="brand-name">Emulators</span>
+          <span class="brand-sub" id="hubMeta">loading…</span>
+        </a>
+        <nav class="top-nav" aria-label="Primary views">
+          <a href="#overview" class="top-nav-item" data-top="overview">Overview</a>
+          <a href="#world" class="top-nav-item" data-top="world">World</a>
+          <a href="#traffic" class="top-nav-item" data-top="traffic">Traffic <span class="badge-count" id="trafficBadge">0</span></a>
+        </nav>
+      </div>
+      <div class="topbar-center">
+        <button class="search-trigger" id="openSearch" type="button" title="Search and trace across World and all providers (Ctrl+K)">
+          <span class="search-trigger-icon" id="searchIcon"></span>
+          <span class="search-trigger-text">Search or trace entities, routes, tools…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+      </div>
+      <div class="topbar-right">
+        <button class="pill-btn" id="clockBtn" type="button" title="Inspect or control the shared hub clock">
+          <span class="btn-icon" id="clockIcon"></span>
+          <span class="mono" id="clockLabel">--:--</span>
+        </button>
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle color theme" title="Toggle light/dark theme"></button>
+        <button class="btn danger-outline" id="resetAllBtn" type="button" title="Reset all providers and the shared clock to seeded state">Reset all</button>
+      </div>
+    </header>
+
+    <div class="workspace-frame">
+      <aside class="sidebar" id="sidebar" aria-label="Providers">
+        <div class="sidebar-controls">
+          <div class="input-with-icon">
+            <span class="input-icon" id="sidebarSearchIcon"></span>
+            <input type="search" id="providerFilter" placeholder="Filter providers or hosts…" autocomplete="off">
+          </div>
+          <select id="profileFilter" aria-label="Filter by profile">
+            <option value="">All profiles</option>
+          </select>
+        </div>
+        <div class="provider-list" id="providerList">
+          <div class="skeleton-stack">
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+          </div>
+        </div>
+        <div class="sidebar-footer" id="sidebarFooter"></div>
+      </aside>
+
+      <main class="main-canvas" id="main" tabindex="-1">
+        <div class="loading-pane">
+          <div class="skeleton-block"></div>
+          <div class="skeleton-block short"></div>
+        </div>
+      </main>
+    </div>
+
+    <!-- Slide-over Inspector Drawer -->
+    <div class="drawer-backdrop hidden" id="drawerBackdrop"></div>
+    <aside class="drawer hidden" id="drawer" role="dialog" aria-label="Inspector">
+      <div class="drawer-header">
+        <div class="drawer-titles">
+          <h2 id="drawerTitle">Inspector</h2>
+          <p class="muted small" id="drawerSubtitle"></p>
+        </div>
+        <div class="drawer-actions" id="drawerActions"></div>
+        <button class="icon-btn" id="closeDrawer" type="button" aria-label="Close inspector" title="Close (Esc)"></button>
+      </div>
+      <div class="drawer-body" id="drawerBody"></div>
+    </aside>
+
+    <!-- Clock Popover -->
+    <div class="popover hidden" id="clockPopover" role="dialog" aria-label="Hub clock controls">
+      <div class="popover-head">
+        <strong>Shared Hub Clock</strong>
+        <span class="status-pill" id="clockStatePill">live</span>
+      </div>
+      <div class="popover-body">
+        <div class="mono clock-readout" id="clockFull"></div>
+        <div class="btn-row">
+          <button class="btn sm" data-advance="60">+1m</button>
+          <button class="btn sm" data-advance="3600">+1h</button>
+          <button class="btn sm" data-advance="86400">+1d</button>
+          <button class="btn sm" data-advance="604800">+7d</button>
+        </div>
+        <div class="btn-row">
+          <button class="btn sm" id="clockFreezeBtn">Freeze now</button>
+          <button class="btn sm" id="clockUnfreezeBtn">Unfreeze</button>
+        </div>
+        <div class="inline-form">
+          <input type="text" id="clockFreezeAt" placeholder="ISO time, e.g. 2026-10-20T09:00:00Z">
+          <button class="btn sm primary" id="clockSetBtn">Set</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Command Palette / Global Entity Tracer -->
+    <div class="modal-backdrop hidden" id="paletteBackdrop">
+      <div class="palette" role="dialog" aria-label="Global search and entity tracer">
+        <div class="palette-input-row">
+          <span class="palette-icon" id="paletteIcon"></span>
+          <input type="search" id="paletteInput" placeholder="Search providers, World people/clients, or trace any ID/email across all systems…" autocomplete="off">
+          <kbd>Esc</kbd>
+        </div>
+        <div class="palette-results" id="paletteResults">
+          <div class="empty-hint">Type a provider name (e.g. <code>stripe</code>), person (<code>maya.chen</code>), client (<code>Northwind</code>), or any record ID to trace across all loaded emulators.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast stack -->
+    <div class="toast-stack" id="toasts" aria-live="polite"></div>
+  </div>
+
+  <script type="module">
+    const base = location.pathname.replace(/\/_emulator\/ui\/?$/, "");
+    import(base + "/_emulator/ui/assets/app.js");
+  </script>
+</body>
+</html>

@@ -132,6 +132,8 @@ def cmd_serve(args: argparse.Namespace) -> int:
         f"emulators — seed={hub.seed!r} anchor={hub.world.anchor.date()} providers={','.join(hub.providers)}"
     )
     print("\n".join(lines))
+    host_display = "localhost" if args.host in ("0.0.0.0", "::") else args.host
+    print(f"  {'workbench UI':<22} http://{host_display}:{args.port}/_emulator/ui")
     print("  control plane          GET /_emulator  ·  POST /_emulator/reset  ·  /<provider>/_emulator/docs")
     sys.stdout.flush()
 
