@@ -396,6 +396,7 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
         page_items = c.paginate(request, response, matches)
         return {
             "total_count": len(matches),
+            "search_type": "lexical",
             "incomplete_results": False,
             "items": [
                 {**c.serialize_issue(request, ctx, repo, item, is_pr=is_pr), "score": 1.0}
@@ -434,17 +435,7 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
             if commit is None:
                 continue
             full_name = f"{repo['owner_login']}/{repo['name']}"
-            repo_summary = {
-                "id": repo["gh_id"],
-                "node_id": repo["node_id"],
-                "name": repo["name"],
-                "full_name": full_name,
-                "private": repo["private"],
-                "owner": c.owner_summary(request, ctx, repo["owner_login"], repo["owner_type"]),
-                "html_url": c.html_url(request, ctx, f"/{full_name}"),
-                "description": repo.get("description"),
-                "url": c.api_url(request, ctx, f"/repos/{full_name}"),
-            }
+            repo_summary = c.serialize_repo(request, ctx, repo)
 
             for path, blob_sha in sorted(commit["tree"].items()):
                 filename = path.rsplit("/", 1)[-1]

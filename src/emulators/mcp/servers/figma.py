@@ -19,6 +19,7 @@ from emulators.mcp.protocol import (
     McpServerSpec,
     McpTool,
 )
+from emulators.mcp.servers._tools import alias, tool
 
 
 async def _figma_headers(call: McpCallContext) -> dict[str, str]:
@@ -28,7 +29,7 @@ async def _figma_headers(call: McpCallContext) -> dict[str, str]:
     a Bearer token), mints a user-scoped OAuth Bearer token so ACLs apply to that
     user. Otherwise authenticates with the configured ``X-Figma-Token`` PAT.
     """
-    if call.user:
+    if call.user or call.access_token:
         token = await call.bearer_token(user=call.user, app_only=False, host="api.figma.com")
         return {"Authorization": f"Bearer {token}"}
     pat = call.ctx.setting("TOKEN", "figd_halcyon_local") or "figd_halcyon_local"
@@ -364,6 +365,29 @@ FIGMA_SPEC = McpServerSpec(
             renderer=_render_design_review_prompt,
         ),
     ],
+)
+
+
+async def _design_context(call: McpCallContext, args: dict[str, Any]) -> Any:
+    node = args["nodeId"].replace("-", ":")
+    files = await _get_file_nodes(call, {"file_key": args["fileKey"], "ids": [node]})
+    if not files.get("nodes", {}).get(node):
+        raise ValueError("Node not found.")
+    return files["nodes"][node]
+
+
+FIGMA_SPEC.tools.extend(
+    [
+        alias(FIGMA_SPEC, "get_me", "whoami"),
+        tool(
+            "get_design_context",
+            "Retrieve the selected design node and its component metadata.",
+            _design_context,
+            {"fileKey": {"type": "string"}, "nodeId": {"type": "string"}},
+            "fileKey",
+            "nodeId",
+        ),
+    ]
 )
 
 SPECS: dict[str, McpServerSpec] = {"figma": FIGMA_SPEC}

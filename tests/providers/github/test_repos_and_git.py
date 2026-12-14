@@ -31,6 +31,9 @@ async def test_repo_crud_org_and_user(make_client):
         assert repo["full_name"] == "halcyonadvisory/analytics-pipeline"
         assert repo["private"] is True
         assert repo["default_branch"] == "main"
+        assert repo["archive_url"] == repo["url"] + "/{archive_format}{/ref}"
+        assert repo["assignees_url"] == repo["url"] + "/assignees{/user}"
+        assert repo["network_count"] == repo["subscribers_count"] == 0
 
         # Auto-init created README.md
         readme = await client.get(

@@ -418,3 +418,7 @@ with isolated balances; creating transfers from a connected account is not imple
 transactions, non-card source types, reversals, credit notes, full onboarding and non-USD transfer
 balances remain unsupported. See Stripe's [transfer](https://docs.stripe.com/api/transfers/create)
 and [account](https://docs.stripe.com/api/accounts/create) references.
+
+## Compatibility notes
+
+The 2025-09-30.clover billing portal and customer balance transaction responses include livemode. Disputes expose enhanced evidence and eligibility fields.

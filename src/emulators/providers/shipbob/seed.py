@@ -233,6 +233,7 @@ def seed(ctx: ProviderContext) -> None:
                     expiration_date=f"2027-{((idx % 12) + 1):02d}-28" if is_lot else None,
                     reason="Initial seeded stock balance",
                     reference_type="seed",
+                    created_date=isoformat_z(ctx.world.anchor),
                     actor="system",
                 )
         inv_coll.put(inv_item)

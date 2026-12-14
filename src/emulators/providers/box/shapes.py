@@ -310,6 +310,7 @@ class Shaper:
             "effective_permission": effective,
             "unshared_at": box_ts(link.get("unshared_at")),
             "is_password_enabled": bool(link.get("password")),
+            "one_time_passcode": None,
             "permissions": {
                 "can_download": downloadable,
                 "can_preview": True,

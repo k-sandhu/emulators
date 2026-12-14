@@ -84,3 +84,7 @@ using `uv run --frozen --with plaid-python==48.2.0 python -m pytest -q tests/sdk
   shares, tax lots, live pricing and settlement delays are omitted.
 * The simulator records synthetic fills only. No transfer, order routing or real institution
   connection occurs. Optional response fields, webhook types and validation are partial.
+
+## Compatibility notes
+
+Balances include nullable margin loan amounts. Sync returns the location and payment metadata fields even where the synthetic transaction has no value. Unavailable security attributes are null.

@@ -350,3 +350,7 @@ or full multi-connection behavior. The default runtime does not include a Uvicor
 protocol backend, so a separately installed backend is required for network connections; the
 gateway's ASGI WebSocket route can be tested in process. See [Slack Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/)
 and [apps.connections.open](https://docs.slack.dev/reference/methods/apps.connections.open/).
+
+## Compatibility notes
+
+User groups expose deleted_by and clear it on reactivation. Native MCP clients can initiate and complete an external file upload. The upload itself remains a separate HTTP request.

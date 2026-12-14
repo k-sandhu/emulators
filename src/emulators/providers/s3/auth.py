@@ -3,11 +3,14 @@
 Supports:
 1. AWS Signature Version 4 ``Authorization: AWS4-HMAC-SHA256 ...`` headers.
 2. AWS Signature Version 4 presigned URLs (``?X-Amz-Algorithm=AWS4-HMAC-SHA256&...``).
-3. Control-plane Bearer tokens minted via ``POST /_emulator/tokens``.
+3. Legacy SigV2 query authentication for Boto3 downloads.
+4. Control-plane Bearer tokens minted via ``POST /_emulator/tokens``.
 """
 
 from __future__ import annotations
 
+import base64
+import hmac
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import parse_qsl
@@ -58,10 +61,73 @@ def credentials_map(ctx: ProviderContext) -> dict[str, tuple[str, bool]]:
 
 def _request_signing_path(request: Request) -> str:
     root = request.scope.get("root_path") or ""
-    path = request.scope.get("path") or "/"
+    path = request.scope.get("emulators.original_path") or request.scope.get("path") or "/"
     if root and not path.startswith(root):
         return f"{root}{path}"
     return path
+
+
+def _legacy_download(
+    request: Request, ctx: ProviderContext, creds: dict[str, tuple[str, bool]], request_id: str
+) -> S3Principal:
+    """Verify Boto3's us-east-1 query-signed downloads without permitting unsigned subresources."""
+    query = request.query_params
+    key_id = query.get("AWSAccessKeyId", "")
+    expires = query.get("Expires", "")
+    signature = query.get("Signature", "")
+
+    def denied(code: str, message: str) -> Exception:
+        return s3_error(
+            403,
+            code,
+            message,
+            resource=request.url.path,
+            request_id=request_id,
+            head_only=request.method == "HEAD",
+        )
+
+    if (
+        request.method not in {"GET", "HEAD"}
+        or "authorization" in request.headers
+        or len(query.multi_items()) != 3
+        or not (key_id and signature and expires)
+        or not expires.isascii()
+        or not expires.isdecimal()
+        or len(expires) > 12
+    ):
+        raise denied("AccessDenied", "Invalid query authentication.")
+    if key_id not in creds:
+        raise denied(
+            "InvalidAccessKeyId", "The AWS access key ID you provided does not exist in our records."
+        )
+    if int(expires) <= ctx.clock.now().timestamp():
+        raise denied("AccessDenied", "Request has expired.")
+    secret, readonly = creds[key_id]
+    path = request.scope.get("raw_path", b"").decode("latin-1") or _request_signing_path(request)
+    # SigV2 signs the S3 resource, excluding the gateway mount prefix.
+    root = request.scope.get("root_path", "")
+    if root and path.startswith(root + "/"):
+        path = path[len(root) :]
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host", "")).lower().split(":")[0]
+    for suffix in (".s3.us-east-1.amazonaws.com", ".s3.amazonaws.com"):
+        if host.endswith(suffix):
+            path = "/" + host[: -len(suffix)] + path
+            break
+    headers = request.headers
+    amz = "".join(
+        f"{key}:{','.join(v.strip() for v in headers.getlist(key))}\n"
+        for key in sorted(set(headers))
+        if key.startswith("x-amz-")
+    )
+    canonical = "\n".join(
+        [request.method, headers.get("content-md5", ""), headers.get("content-type", ""), expires, amz + path]
+    )
+    expected = base64.b64encode(hmac.digest(secret.encode(), canonical.encode(), "sha1"))
+    if not hmac.compare_digest(expected, signature.encode()):
+        raise denied("SignatureDoesNotMatch", "The request signature we calculated does not match.")
+    return S3Principal(
+        kind="presigned", principal_id=key_id, access_key_id=key_id, is_admin=not readonly, readonly=readonly
+    )
 
 
 def authenticate_request(
@@ -111,6 +177,9 @@ def authenticate_request(
             is_admin=not is_ro,
             readonly=is_ro,
         )
+
+    if "AWSAccessKeyId" in query_keys or "Signature" in query_keys:
+        return _legacy_download(request, ctx, creds, request_id)
 
     # 2. AWS SigV4 Authorization header.
     auth_header = request.headers.get("authorization", "")

@@ -136,3 +136,7 @@ Invoke via `POST /_emulator/actions/<name>`:
   in the repository's `sdk` dependency group).
 * Auto-resolve timeout and acknowledgement timeout timers are stored on services but do not
   fire asynchronously in the background (snooze expiration is evaluated lazily against `ctx.clock`).
+
+## Compatibility notes
+
+Creating a note or webhook subscription returns 200. Snoozing returns 201. The incident list tool accepts query_model and the note tool also accepts add_note_to_incident.

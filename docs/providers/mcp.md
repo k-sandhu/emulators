@@ -170,3 +170,22 @@ implementing a versioned local contract. Do not store tokens or real customer da
   services require a separate upstream launch profile and fixture.
 - Docker Compose configuration is validated without a daemon. A live image build
   and container-network smoke test still require an available Docker engine.
+
+## Native mirror checks
+
+The native catalogs use the versioned snapshots under `docker/mcp`. Run
+`uv run python scripts/gen_mirror_schemas.py` when updating a pinned package, followed by
+`uv run pytest tests/mcp/test_mcp_wire.py tests/mcp/test_pinned_workflows.py`.
+These compare all 272 tool definitions and exercise the Notion, Twilio and Xero API workflows.
+Use the pinned Node packages to check their exact text output. Xero's native adapter returns
+structured accounting results. The Node package formats them as text. Native Twilio callers
+supply AccountSid when required. A successful Twilio delete still produces the upstream
+empty-response parsing error after the REST delete. Notion database queries now use
+`API-query-data-source` with a data source ID.
+
+The other 20 upstream-referenced servers provide selected local operations. Hosted tool
+permissions, release-dependent schemas and entire product surfaces such as Shopify Admin
+GraphQL are outside that guarantee. The S3 command adapter parses local bucket and object list
+operations only. It never starts a subprocess. Stripe and Square accept only provider-relative
+paths, and Stripe method discovery covers the native catalog. The Plaid diagnostic operation
+uses a local Item access token. It cannot inspect a hosted Dashboard account.

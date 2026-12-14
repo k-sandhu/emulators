@@ -28,7 +28,7 @@ Send `X-Shopify-Access-Token: shpat_halcyon_local` (overridable via `EMULATORS_S
 * **Scopes**: `read_products`, `write_products`, `read_inventory`, `write_inventory`, `read_locations`, `read_customers`, `write_customers`, `read_orders`, `write_orders`, `read_draft_orders`, `write_draft_orders`, `read_fulfillments`, `write_fulfillments`, `read_webhooks`, `write_webhooks`. Write scopes imply their matching read scope (and `write_orders` implies fulfillment scopes).
 
 ### Response Headers & Error Envelope
-* Every Admin REST response includes `X-Shopify-Shop-Api-Call-Limit: <used>/40` (leaky bucket, 2/sec leak), `X-Shopify-API-Version: 2024-10`, and `X-Request-Id`.
+* Authenticated Admin REST calls use a [per-app, per-store leaky bucket](../howto/rate-limits.md). The seeded Plus store permits a burst of 400 calls. Basic stores permit 40.
 * List endpoints support Shopify cursor pagination via `limit` (1–250, default 50) and `page_info`, emitting RFC 5988 `Link` headers (`rel="next"` / `rel="previous"`).
 * Errors return Shopify's `{"errors": ...}` envelope (`{"errors": "Not Found"}` for `404`, field-map dicts for `422`, message strings for `400`/`401`/`403`/`429`).
 

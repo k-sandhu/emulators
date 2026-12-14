@@ -44,7 +44,7 @@ async def serve_stdio(
                 out_stream.write(json.dumps(err, ensure_ascii=False) + "\n")
                 out_stream.flush()
                 continue
-            reply = await server.handle_message(msg)
+            reply = await server.handle_payload(msg)
             if reply is not None:
                 out_stream.write(json.dumps(reply, ensure_ascii=False) + "\n")
                 out_stream.flush()

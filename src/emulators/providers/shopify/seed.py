@@ -71,6 +71,7 @@ def seed(ctx: ProviderContext) -> None:
     primary_location_id = loc_id_by_wh[world.warehouses[0].id] if world.warehouses else 61000001
 
     # 2. Shop
+    plus = ctx.setting("PLAN", "shopify_plus") in ("shopify_plus", "enterprise")
     hq_office = world.offices[0] if world.offices else None
     org = world.org
     ctx.store.collection("shop").put_as(
@@ -102,8 +103,8 @@ def seed(ctx: ProviderContext) -> None:
             "weight_unit": "oz",
             "primary_location_id": primary_location_id,
             "shop_owner": world.active_employees[0].display_name if world.active_employees else org.name,
-            "plan_name": "enterprise",
-            "plan_display_name": "Shopify Plus",
+            "plan_name": "shopify_plus" if plus else "basic",
+            "plan_display_name": "Shopify Plus" if plus else "Basic Shopify",
             "taxes_included": False,
             "tax_shipping": None,
             "created_at": f"{org.founded.isoformat()}T00:00:00Z",

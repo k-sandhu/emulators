@@ -108,7 +108,7 @@ async def test_incident_lifecycle_from_header_notes_alerts_and_bulk_update(make_
             headers={**TOKEN_HEADERS, "From": ARJUN_EMAIL},
             json={"note": {"content": "Scaled pgbouncer pool to 1000 connections."}},
         )
-        assert note_r.status_code == 201
+        assert note_r.status_code == 200
         assert note_r.json()["note"]["user"]["summary"] == "Arjun Mehta"
 
         notes_list = await client.get(f"{API_BASE}/incidents/{inc['id']}/notes", headers=TOKEN_HEADERS)
@@ -204,7 +204,7 @@ async def test_incident_snooze_and_merge(make_client) -> None:
             headers={**TOKEN_HEADERS, "From": ARJUN_EMAIL},
             json={"duration": 3600},
         )
-        assert snz.status_code == 200
+        assert snz.status_code == 201
         assert snz.json()["incident"]["status"] == "acknowledged"
 
         # Advance clock past snooze window -> automatically re-triggers!
@@ -392,7 +392,7 @@ async def test_webhooks_v3_signatures_and_actions(make_client) -> None:
                 }
             },
         )
-        assert sub_res.status_code == 201
+        assert sub_res.status_code == 200
         sub = sub_res.json()["webhook_subscription"]
         secret = sub["delivery_method"]["secret"]
         assert secret

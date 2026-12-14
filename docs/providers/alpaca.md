@@ -95,3 +95,7 @@ The optional official SDK test runs with
   Data feeds, adjustments and historical quote replay are omitted.
 - OAuth login is headless and supports paper accounts only. The public client registration workflow,
   dashboard, live trading and Broker API are outside this provider.
+
+## Compatibility notes
+
+The paper account configuration endpoint and get_account_config report the long-only cash configuration. Positions include asset_marginable from the corresponding asset.

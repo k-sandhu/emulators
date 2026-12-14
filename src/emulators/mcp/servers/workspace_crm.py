@@ -20,6 +20,7 @@ from emulators.mcp.protocol import (
     McpServerSpec,
     McpTool,
 )
+from emulators.mcp.servers._tools import alias, tool
 
 SERVER_VERSION = "1.0.0"
 
@@ -610,6 +611,8 @@ async def _google_drive_search_files(ctx: McpCallContext, args: dict[str, Any]) 
         params={
             "q": q,
             "pageSize": args.get("page_size", 25),
+            "pageToken": args.get("pageToken"),
+            "orderBy": args.get("orderBy"),
             "supportsAllDrives": "true",
             "includeItemsFromAllDrives": "true",
         },
@@ -3819,6 +3822,268 @@ AMADEUS_SPEC = McpServerSpec(
     ],
 )
 
+
+async def _graph_send(call: McpCallContext, args: dict[str, Any]) -> Any:
+    return await call.api_json(
+        "POST",
+        "/v1.0/me/sendMail",
+        host=_MS_HOST,
+        json_body={k: args[k] for k in ("message", "saveToSentItems") if k in args},
+        use_bearer=True,
+        user=_ms_user(call, args),
+        app_only=False,
+    )
+
+
+async def _crm_objects(call: McpCallContext, args: dict[str, Any]) -> Any:
+    return {
+        "results": [
+            await _hs_get_object(call, {**args, "object_id": identifier}) for identifier in args["object_ids"]
+        ]
+    }
+
+
+async def _box_versions(call: McpCallContext, args: dict[str, Any]) -> Any:
+    return await call.api_json(
+        "GET",
+        f"/2.0/files/{quote(args['file_id'], safe='')}/versions",
+        host=_BOX_HOST,
+        use_bearer=True,
+        user=_box_user(call, args),
+        app_only=False,
+    )
+
+
+async def _box_upload(call: McpCallContext, args: dict[str, Any]) -> Any:
+    token = await call.bearer_token(user=_box_user(call, args), host=_BOX_HOST, app_only=False)
+    client = await call.client()
+    response = await client.post(
+        call.url("/api/2.0/files/content", host="upload.box.com"),
+        headers={"Authorization": "Bearer " + token},
+        data={"attributes": json.dumps({"name": args["name"], "parent": {"id": args["parent_id"]}})},
+        files={"file": (args["name"], args["content"].encode(), "text/plain")},
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+async def _workspace_message(call: McpCallContext, args: dict[str, Any]) -> Any:
+    from email.utils import getaddresses
+
+    mode = args.get("messageFormat", "PLAIN_TEXT")
+    message = await _google_gmail_get_message(
+        call, {"message_id": args["messageId"], "format": "raw" if mode == "RAW" else "full"}
+    )
+    result = {k: message[k] for k in ("id", "threadId", "labelIds", "raw") if k in message}
+    if mode == "RAW":
+        return result
+    payload = message.get("payload", {})
+    headers = {h["name"].lower(): h["value"] for h in payload.get("headers", [])}
+    for key in ("to", "cc", "bcc"):
+        if headers.get(key):
+            result[key + "Recipients"] = [address for _, address in getaddresses([headers[key]])]
+    result.update(sender=headers.get("from", ""), date=headers.get("date", ""))
+    if mode != "METADATA_ONLY":
+        result.update(subject=headers.get("subject", ""), snippet=message.get("snippet", ""))
+    if mode not in ("METADATA_ONLY", "MINIMAL"):
+        parts = [payload]
+        while parts:
+            part = parts.pop()
+            parts.extend(part.get("parts", []))
+            body = part.get("body", {})
+            if attachment := body.get("attachmentId"):
+                result.setdefault("attachmentIds", []).append(attachment)
+                result.setdefault("attachments", []).append(
+                    {
+                        "attachmentId": attachment,
+                        "filename": part.get("filename", ""),
+                        "mimeType": part.get("mimeType"),
+                    }
+                )
+                continue
+            content = body.get("data")
+            if not content:
+                continue
+            decoded = base64.urlsafe_b64decode(content + "===").decode(errors="replace")
+            if part.get("mimeType") == "text/plain":
+                result["plaintextBody"] = decoded
+            if part.get("mimeType") == "text/html" and mode == "FULL_CONTENT":
+                result["htmlBody"] = decoded
+    return result
+
+
+async def _workspace_events(call: McpCallContext, args: dict[str, Any]) -> Any:
+    calendar = quote(args.get("calendarId", "primary"), safe="")
+    params = {
+        "timeMin": args.get("startTime"),
+        "timeMax": args.get("endTime"),
+        "maxResults": args.get("pageSize"),
+        "pageToken": args.get("pageToken"),
+        "timeZone": args.get("timeZone"),
+        "q": args.get("fullText"),
+        "orderBy": args.get("orderBy"),
+        "eventTypes": args.get("eventType", args.get("eventTypeFilter")),
+        "singleEvents": "true",
+    }
+    response = await call.api_json(
+        "GET",
+        f"/calendar/v3/calendars/{calendar}/events",
+        host=_GOOGLE_DRIVE_HOST,
+        params=params,
+        use_bearer=True,
+        user=_google_user(call),
+        app_only=False,
+    )
+    return {
+        "events": response.get("items", []),
+        **{
+            k: response[k]
+            for k in (
+                "summary",
+                "description",
+                "updated",
+                "timeZone",
+                "accessRole",
+                "defaultReminders",
+                "nextPageToken",
+            )
+            if k in response
+        },
+    }
+
+
+async def _workspace_files(call: McpCallContext, args: dict[str, Any]) -> Any:
+    if args.get("excludeContentSnippets") and args.get("snippetVerbosity"):
+        raise ValueError("Cannot set snippetVerbosity when excluding content snippets.")
+    response = await _google_drive_search_files(call, {**args, "page_size": args.get("pageSize", 25)})
+    mapping = {"name": "title", "size": "fileSize", "webViewLink": "viewUrl"}
+    for file in response.get("files", []):
+        for old, new in mapping.items():
+            if old in file:
+                file[new] = file.pop(old)
+        if file.get("parents"):
+            file["parentId"] = file["parents"][0]
+    return response
+
+
+GOOGLE_SPEC.tools.extend(
+    [
+        tool(
+            "get_message",
+            "Retrieve a Gmail message by message ID.",
+            _workspace_message,
+            {
+                "messageId": {"type": "string"},
+                "messageFormat": {
+                    "enum": [
+                        "MESSAGE_FORMAT_UNSPECIFIED",
+                        "MINIMAL",
+                        "FULL_CONTENT",
+                        "METADATA_ONLY",
+                        "PLAIN_TEXT",
+                        "RAW",
+                    ]
+                },
+            },
+            "messageId",
+        ),
+        tool(
+            "list_events",
+            "List Google Calendar events.",
+            _workspace_events,
+            {
+                **{
+                    k: {"type": "string"}
+                    for k in (
+                        "calendarId",
+                        "pageToken",
+                        "startTime",
+                        "endTime",
+                        "timeZone",
+                        "orderBy",
+                        "fullText",
+                    )
+                },
+                "pageSize": {"type": "integer", "minimum": 1},
+                **{
+                    k: {"type": "array", "items": {"type": "string"}}
+                    for k in ("eventTypeFilter", "eventType")
+                },
+            },
+        ),
+        tool(
+            "search_files",
+            "Search visible Drive files.",
+            _workspace_files,
+            {
+                **{k: {"type": "string"} for k in ("query", "pageToken", "snippetVerbosity", "orderBy")},
+                "pageSize": {"type": "integer", "minimum": 1},
+                **{
+                    k: {"type": "boolean"}
+                    for k in ("excludeContentSnippets", "includeRichMetadata", "includeExternalityState")
+                },
+            },
+            "query",
+        ),
+    ]
+)
+SALESFORCE_SPEC.tools.append(alias(SALESFORCE_SPEC, "sosl_search", "find"))
+HUBSPOT_SPEC.tools.extend(
+    [
+        alias(HUBSPOT_SPEC, "hubspot_search_objects", "search_crm_objects"),
+        tool(
+            "get_crm_objects",
+            "Read selected records by object ID.",
+            _crm_objects,
+            {
+                "object_type": {"type": "string"},
+                "object_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 100},
+                "properties": {"type": "array", "items": {"type": "string"}},
+            },
+            "object_type",
+            "object_ids",
+        ),
+    ]
+)
+MICROSOFT_SPEC.tools.append(
+    tool(
+        "mcp_MailTools_graph_mail_sendMail",
+        "Send a Microsoft Graph mail message.",
+        _graph_send,
+        {
+            "message": {
+                "type": "object",
+                "properties": {
+                    "subject": {"type": "string"},
+                    "toRecipients": {"type": "array"},
+                    "body": {"type": "object"},
+                },
+            },
+            "saveToSentItems": {"type": "boolean"},
+        },
+        "message",
+    )
+)
+BOX_SPEC.tools.extend(
+    [
+        tool(
+            "box_list_file_versions",
+            "List previous versions.",
+            _box_versions,
+            {"file_id": {"type": "string"}},
+            "file_id",
+        ),
+        tool(
+            "box_upload_file",
+            "Upload text to an accessible folder.",
+            _box_upload,
+            {"parent_id": {"type": "string"}, "name": {"type": "string"}, "content": {"type": "string"}},
+            "parent_id",
+            "name",
+            "content",
+        ),
+    ]
+)
 
 SPECS: dict[str, McpServerSpec] = {
     "microsoft": MICROSOFT_SPEC,

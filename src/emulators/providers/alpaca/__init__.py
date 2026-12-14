@@ -94,6 +94,20 @@ class Alpaca(Provider):
         async def get_account(request: Request) -> Record:
             return book.balance(ctx, account(request))
 
+        @app.get("/v2/account/configurations")
+        async def get_configurations(request: Request) -> Record:
+            account(request)
+            # The paper book supports only long positions in cash accounts.
+            return {
+                "dtbp_check": "entry",
+                "trade_confirm_email": "all",
+                "suspend_trade": False,
+                "no_shorting": True,
+                "fractional_trading": True,
+                "max_margin_multiplier": "1",
+                "pdt_check": "entry",
+            }
+
         @app.get("/v2/account/portfolio/history")
         async def portfolio(request: Request) -> Record:
             return book.portfolio(ctx, account(request), request.query_params)

@@ -154,7 +154,7 @@ def test_registry_discovers_all_eleven_payments_finance_specs() -> None:
         assert spec.matches_official is matches_official
         assert spec.official_status == status
         assert spec.official_reference == reference
-        assert 6 <= len(spec.tools) <= 12
+        assert len(spec.tools) >= 6
         assert len(spec.resources) >= 1
         assert len(spec.prompts) >= 1
 
@@ -409,6 +409,8 @@ async def test_plaid_mcp_end_to_end(make_client: Any) -> None:
             assert access_token.startswith("access-sandbox-")
 
             item = await _direct_call(server, "get_item", {"access_token": access_token})
+            debug = await _direct_call(server, "plaid_debug_item", {"access_token": access_token})
+            assert debug["item"]["item_id"] == item["item"]["item_id"]
             assert item["item"]["item_id"] == exchanged["item_id"]
 
             accounts = await _http_call(client, host, "get_accounts", {"access_token": access_token})
@@ -589,7 +591,7 @@ async def test_xero_mcp_end_to_end(make_client: Any) -> None:
             assert len(accounts["Accounts"]) >= 10
             rev_code = next(a["Code"] for a in accounts["Accounts"] if a["Type"] == "REVENUE")
 
-            items = await _direct_call(server, "list-items")
+            items = await _direct_call(server, "list-items", {"page": 1})
             assert len(items["Items"]) >= 5
 
             payments = await _http_call(client, host, "list-payments", {"page": 1})
@@ -598,7 +600,7 @@ async def test_xero_mcp_end_to_end(make_client: Any) -> None:
             pnl = await _direct_call(server, "list-profit-and-loss")
             assert pnl["Reports"][0]["ReportID"] == "ProfitAndLoss"
 
-            quotes = await _http_call(client, host, "list-quotes")
+            quotes = await _http_call(client, host, "list-quotes", {"page": 1})
             assert len(quotes["Quotes"]) >= 1
 
             # Create contact + invoice and verify persistence across calls
@@ -608,8 +610,6 @@ async def test_xero_mcp_end_to_end(make_client: Any) -> None:
                 "create-contact",
                 {
                     "name": "Halcyon MCP Partner Co",
-                    "firstName": "Avery",
-                    "lastName": "Stone",
                     "email": "avery.stone@mcppartner.example",
                 },
             )
@@ -627,7 +627,6 @@ async def test_xero_mcp_end_to_end(make_client: Any) -> None:
                 {
                     "contactId": contact_id,
                     "type": "ACCREC",
-                    "status": "DRAFT",
                     "reference": "MCP-INV-001",
                     "lineItems": [
                         {
@@ -635,13 +634,14 @@ async def test_xero_mcp_end_to_end(make_client: Any) -> None:
                             "quantity": 2,
                             "unitAmount": 500.0,
                             "accountCode": rev_code,
+                            "taxType": "NONE",
                         }
                     ],
                 },
             )
             inv_id = created_inv["Invoices"][0]["InvoiceID"]
 
-            found_invs = await _direct_call(server, "list-invoices", {"contactIds": [contact_id]})
+            found_invs = await _direct_call(server, "list-invoices", {"page": 1, "contactIds": [contact_id]})
             assert any(inv["InvoiceID"] == inv_id for inv in found_invs["Invoices"])
         finally:
             await server.aclose()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import io
 import json
 import time
@@ -1042,3 +1043,30 @@ async def test_suspended_versioning_and_gateway_prefix_mode(make_client: Any) ->
             r_gw = await gw.get(url, headers=_sig_headers("GET", url))
             assert r_gw.status_code == 200
             assert b"order_number" in r_gw.content
+
+
+async def test_signed_service_root_and_legacy_downloads() -> None:
+    hub = EmulatorHub(providers=["s3"])
+    hub.clock.freeze(hub.world.anchor)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=hub.gateway)) as client:
+        endpoint = "http://localhost:44080/s3"
+        response = await client.get(endpoint, headers=_sig_headers("GET", endpoint))
+        assert response.status_code == 200
+        path = "/halcyon-documents/presigned%20file.txt"
+        url = endpoint + path
+        put = await client.put(url, headers=_sig_headers("PUT", url, body=b"sample"), content=b"sample")
+        assert put.status_code == 200
+        expires = str(hub.clock.timestamp() + 30)
+        canonical = f"GET\n\n\n{expires}\n{path}"
+        signature = base64.b64encode(
+            hmac.digest(DEFAULT_SECRET_ACCESS_KEY.encode(), canonical.encode(), "sha1")
+        ).decode()
+        params = {"AWSAccessKeyId": DEFAULT_ACCESS_KEY_ID, "Expires": expires, "Signature": signature}
+        for base in (endpoint, S3_HOST):
+            assert (await client.get(base + path, params=params)).content == b"sample"
+            assert (await client.get(base + path + "other", params=params)).status_code == 403
+            assert (
+                await client.get(base + path, params={**params, "Signature": "invalid"})
+            ).status_code == 403
+        hub.clock.advance(timedelta(seconds=31))
+        assert (await client.get(url, params=params)).status_code == 403

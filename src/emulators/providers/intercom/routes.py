@@ -157,7 +157,8 @@ def _create_conversation_record(
                 }
             ],
         },
-        "teammates": {"type": "admin.list", "admins": teammates},
+        "topics": {"type": "topic.list", "topics": [], "total_count": 0},
+        "teammates": {"type": "admin.list", "teammates": teammates},
         "custom_attributes": {},
         "first_contact_reply": {"created_at": now, "type": "conversation", "url": None},
         "sla_applied": None,
@@ -469,7 +470,15 @@ def register_routes(app: FastAPI, ctx: ProviderContext) -> None:
             priority=str(body.get("priority") or "not_priority"),
         )
         await dispatch_webhook(ctx, "conversation.user.created", conv)
-        return _conversation_detail(conv)
+        return {
+            "type": "user_message",
+            "id": conv["id"],
+            "conversation_id": conv["id"],
+            "created_at": conv["created_at"],
+            "message_type": "inapp",
+            "subject": conv["source"]["subject"],
+            "body": conv["source"]["body"],
+        }
 
     @app.get("/conversations/{conversation_id}")
     async def get_conversation(
@@ -854,6 +863,7 @@ def register_routes(app: FastAPI, ctx: ProviderContext) -> None:
             },
             "statistics": {
                 "type": "article_statistics",
+                "conversations": 0,
                 "views": 0,
                 "conversions": 0,
                 "reactions": 0,
@@ -1001,6 +1011,12 @@ def register_routes(app: FastAPI, ctx: ProviderContext) -> None:
             },
             "ticket_type": {
                 "type": "ticket_type",
+                "category": "Customer",
+                "created_at": int(ctx.world.anchor.timestamp()),
+                "ticket_type_attributes": {
+                    "type": "ticket_type_attributes.list",
+                    "ticket_type_attributes": [],
+                },
                 "id": ticket_type_id,
                 "name": "Client Support Request",
                 "description": "General client inquiry or support case",

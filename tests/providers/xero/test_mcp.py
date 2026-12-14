@@ -11,7 +11,21 @@ from tests.mcp_tools import MCP
 from tests.mcp_tools import official_mcp as official_mcp
 
 
-def identifier(text: str) -> str:
+def identifier(text: str | dict[str, Any]) -> str:
+    if isinstance(text, dict):
+        for resource, key in {
+            "Contacts": "ContactID",
+            "Invoices": "InvoiceID",
+            "CreditNotes": "CreditNoteID",
+            "Quotes": "QuoteID",
+            "BankTransactions": "BankTransactionID",
+            "Items": "ItemID",
+            "ManualJournals": "ManualJournalID",
+            "TrackingCategories": "TrackingCategoryID",
+        }.items():
+            if resource in text:
+                return text[resource][0][key]
+        return text["timesheet"]["timesheetID"]
     match = re.search(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", text)
     assert match, text
     return match[0]
@@ -138,7 +152,10 @@ def test_all_xero_tools(official_mcp: MCP) -> None:
         "list-payroll-employee-leave-balances",
     ):
         result = m.call(name, employeeId=employee["employeeID"])
-        assert "Found 1" in result, result
+        if isinstance(result, dict):
+            assert any(len(v) == 1 for v in result.values() if isinstance(v, list)), result
+        else:
+            assert "Found 1" in result, result
     rate = api("/payroll.xro/2.0/EarningsRates")["earningsRates"][0]["earningsRateID"]
     timesheet_id = identifier(
         m.call(

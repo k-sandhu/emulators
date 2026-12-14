@@ -39,6 +39,7 @@ EXPECTED_PARITY: dict[str, tuple[bool, str, bool]] = {
 EXPECTED_TOOLS: dict[str, set[str]] = {
     "filesystem": {
         "read_file",
+        "read_text_file",
         "read_multiple_files",
         "write_file",
         "edit_file",
@@ -56,6 +57,7 @@ EXPECTED_TOOLS: dict[str, set[str]] = {
     },
     "s3": {
         "list_buckets",
+        "aws___call_aws",
         "create_bucket",
         "list_objects",
         "get_object",

@@ -16,6 +16,7 @@ from emulators.providers.google.common import principal as google_principal
 from emulators.providers.google.directory import expanded_members
 from emulators.providers.google.drive_fields import needs_binary_metadata
 from emulators.providers.google.drive_seed import DOC, FOLDER, NATIVE, SHEET, SLIDE, permission, root_id
+from emulators.providers.google.sheet_math import rendered_table
 from emulators.world.documents import EXTENSION_TO_MIME, render
 from emulators.world.media import make_mp4
 
@@ -223,7 +224,7 @@ def binary(ctx: ProviderContext, row: dict[str, Any]) -> bytes:
             row.get("_title", row["name"]),
             row.get("_paragraphs", []),
             created=parse_instant(row["createdTime"]),
-            table=row.get("_table"),
+            table=rendered_table(row.get("_table")),
         )
     store_binary(ctx, row, data)
     return data
@@ -281,7 +282,7 @@ def export_content(ctx: ProviderContext, row: dict[str, Any], mime: str) -> byte
                 row.get("_title", row["name"]),
                 paragraphs,
                 created=parse_instant(row["createdTime"]),
-                table=row.get("_table"),
+                table=rendered_table(row.get("_table")),
             )
         cached[mime] = ctx.store.blobs.put(data)
     data = ctx.store.blobs.get(cached[mime])

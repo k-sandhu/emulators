@@ -16,6 +16,7 @@ from emulators.providers.google.drive_changes import record_change
 from emulators.providers.google.drive_fields import select
 from emulators.providers.google.drive_mutations import save_revision
 from emulators.providers.google.drive_seed import SHEET
+from emulators.providers.google.sheet_math import SheetValues
 
 _RANGE = re.compile(
     r"(?:(?:'((?:[^']|'')+)'|([^'!]+))!)?([A-Za-z]+)([1-9][0-9]*)(?::([A-Za-z]+)([1-9][0-9]*))?$"
@@ -57,9 +58,9 @@ def _values(table: list[list[Any]], address: str, major: str, render: str) -> di
     r1, c1, r2, c2 = _parse(address)
     if major not in ("ROWS", "COLUMNS") or render not in ("FORMATTED_VALUE", "UNFORMATTED_VALUE", "FORMULA"):
         raise google_error(400, "Invalid value render or major dimension", legacy=False)
+    sheet = SheetValues(table)
     values = [
-        [table[r][c] if r < len(table) and c < len(table[r]) else "" for c in range(c1, c2 + 1)]
-        for r in range(r1, r2 + 1)
+        [sheet.read(r, c, formula=render == "FORMULA") for c in range(c1, c2 + 1)] for r in range(r1, r2 + 1)
     ]
     if major == "COLUMNS":
         values = [list(col) for col in zip(*values, strict=True)]
@@ -97,7 +98,11 @@ def _update(table: list[list[Any]], address: str, data: dict[str, Any], option: 
                 raise google_error(400, "Invalid cell value", legacy=False)
             r, c = (r1 + i, c1 + j) if major == "ROWS" else (r1 + j, c1 + i)
             if option == "USER_ENTERED" and isinstance(value, str):
-                if value.upper() in ("TRUE", "FALSE"):
+                if value.startswith("="):
+                    value = {"formulaValue": value}
+                elif value.startswith("'"):
+                    value = value[1:]
+                elif value.upper() in ("TRUE", "FALSE"):
                     value = value.upper() == "TRUE"
                 else:
                     try:

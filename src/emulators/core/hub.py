@@ -205,6 +205,9 @@ class EmulatorHub:
 
     def provider_for_host(self, host: str) -> str | None:
         host = host.lower().split(":")[0]
+        if host.startswith("mcp.") and host.endswith(".emulators.local"):
+            name = host[4 : -len(".emulators.local")]
+            return name if name in self.providers else None
         for name, provider in self.providers.items():
             if provider.matches_host(host):
                 return name
@@ -369,6 +372,11 @@ class EmulatorHub:
                 if name is not None:
                     await hub.apps[name](scope, receive, send)
                     return
+                # A signed service-root request cannot follow Starlette's slash redirect.
+                # Match the mounted root internally while preserving the original signing path.
+                path = scope.get("path", "")
+                if path.startswith("/") and path[1:] in hub.apps:
+                    scope = {**scope, "path": path + "/", "emulators.original_path": path}
             elif scope["type"] == "lifespan":
                 await prefix_app(scope, receive, send)
                 return

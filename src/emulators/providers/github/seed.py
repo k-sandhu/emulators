@@ -417,7 +417,6 @@ def seed(ctx: ProviderContext) -> None:
     # Initialize deterministic monotonic sequences
     ctx.store.meta.update(
         {
-            "rate_limit_used": 0,
             "next_repo_id": 200000,
             "next_issue_id": 300000,
             "next_comment_id": 400000,

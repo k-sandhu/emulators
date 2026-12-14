@@ -37,7 +37,7 @@ attachments inherit their parent resource's permissions.
 
 ## Endpoints
 
-All resource paths below are relative to `/api/1.0`. Creates return 201; ordinary
+All resource paths below are relative to `/api/1.0`. Creates generally return 201. The object attachment upload returns 200. Ordinary
 reads, updates, relationship actions, and deletes return 200. Deletes return
 `{"data":{}}`.
 

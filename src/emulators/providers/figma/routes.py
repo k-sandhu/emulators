@@ -514,6 +514,9 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
             {
                 "id": wid,
                 "team_id": team_id.strip(),
+                "context": "team",
+                "context_id": team_id.strip(),
+                "plan_api_id": team_id.strip(),
                 "event_type": event_type,
                 "client_id": None,
                 "endpoint": endpoint,

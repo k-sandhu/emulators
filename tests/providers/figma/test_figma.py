@@ -365,12 +365,12 @@ async def test_files_document_tree_depth_nodes_and_meta(make_client: Any) -> Non
         # ?depth=1 returns CANVAS nodes with children stripped
         d1 = (await client.get(f"{API}/v1/files/{fkey}", params={"depth": 1}, headers=PAT_HEADERS)).json()
         assert d1["document"]["children"][0]["type"] == "CANVAS"
-        assert "children" not in d1["document"]["children"][0]
+        assert d1["document"]["children"][0]["children"] == []
 
         # ?depth=2 returns FRAME nodes with children stripped
         d2 = (await client.get(f"{API}/v1/files/{fkey}", params={"depth": 2}, headers=PAT_HEADERS)).json()
         assert d2["document"]["children"][0]["children"][0]["type"] == "FRAME"
-        assert "children" not in d2["document"]["children"][0]["children"][0]
+        assert d2["document"]["children"][0]["children"][0]["children"] == []
 
         # Invalid depth -> 400
         bad_depth = await client.get(f"{API}/v1/files/{fkey}", params={"depth": 0}, headers=PAT_HEADERS)
@@ -625,10 +625,12 @@ async def test_figma_mcp_server_tools_resources_prompts_and_acls(make_client: An
         assert info["matchesOfficial"] is True
         assert info["officialStatus"] == "official-matched"
         assert "developers.figma.com/docs/figma-mcp-server/" in info["officialReference"]
-        assert info["toolCount"] == 8
+        assert info["toolCount"] == 10
         assert info["resourceCount"] == 1
         assert info["promptCount"] == 1
         assert set(info["tools"]) == {
+            "whoami",
+            "get_design_context",
             "get_me",
             "list_team_projects",
             "list_project_files",
@@ -659,7 +661,7 @@ async def test_figma_mcp_server_tools_resources_prompts_and_acls(make_client: An
         )
         assert fkey in prompt_res["result"]["messages"][0]["content"]["text"]
 
-        # Exercise all 8 MCP tools end-to-end
+        # Exercise the MCP tools end-to-end
         r_me = await _mcp_call(client, "tools/call", {"name": "get_me", "arguments": {}}, req_id=10)
         assert r_me["result"]["isError"] is False
         assert (
@@ -703,6 +705,15 @@ async def test_figma_mcp_server_tools_resources_prompts_and_acls(make_client: An
         assert r_nodes["result"]["isError"] is False
         nodes_data = json.loads(r_nodes["result"]["content"][0]["text"])["nodes"]
         assert nodes_data["1:3"]["document"]["type"] == "TEXT"
+        context = await _mcp_call(
+            client,
+            "tools/call",
+            {"name": "get_design_context", "arguments": {"fileKey": fkey, "nodeId": "1-3"}},
+            req_id=31,
+        )
+        assert json.loads(context["result"]["content"][0]["text"])["document"]["type"] == "TEXT"
+        who = await _mcp_call(client, "tools/call", {"name": "whoami", "arguments": {}}, req_id=32)
+        assert not who["result"]["isError"]
 
         r_post = await _mcp_call(
             client,

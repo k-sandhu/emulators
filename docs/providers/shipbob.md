@@ -104,3 +104,7 @@ Every delivery includes:
 * Multi-shipment split fulfillment for a single order is simplified to one shipment per order (allocated to the best-stocked matching fulfillment center).
 * Carrier label generation PDFs/ZPLs for outbound shipments, customs declarations, and ShipBob 2025-07 cursor-paginated versioned endpoints are not emulated.
 * Billing/invoicing and storage-fee calculation endpoints are omitted.
+
+## Compatibility notes
+
+Authenticated API calls use a sliding 60-second window per application and user. The 151st call returns 429 with Retry-After. See [rate limits](../howto/rate-limits.md).

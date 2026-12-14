@@ -580,8 +580,10 @@ class PaymentsAPI(BaseAPI):
             balance_transactions=[],
             charge=charge["id"],
             currency=charge["currency"],
-            evidence={},
+            enhanced_eligibility_types=[],
+            evidence={"enhanced_evidence": {}},
             evidence_details={
+                "enhanced_eligibility": {},
                 "due_by": self.now + 604800,
                 "has_evidence": False,
                 "past_due": False,
@@ -749,7 +751,7 @@ class PaymentsAPI(BaseAPI):
                 await self.emit("charge.dispute.closed", dispute, previous)
             elif not operation:
                 self.update(dispute, p, {"evidence"})
-                dispute["evidence_details"]["has_evidence"] = bool(dispute["evidence"])
+                dispute["evidence_details"]["has_evidence"] = any(dispute["evidence"].values())
                 if boolean(p.get("submit", True)):
                     dispute["status"] = "under_review"
                     dispute["evidence_details"]["submission_count"] += 1

@@ -96,3 +96,31 @@ async def test_append_and_scope_enforcement(make_client: Any) -> None:
         ).status_code == 403
         other = bearer(await mint(client, "https://www.googleapis.com", user="p019"))
         assert (await client.get(base, headers=other)).status_code == 404
+
+
+async def test_user_entered_formulas_recalculate_and_raw_is_literal(make_client: Any) -> None:
+    async with make_client("google") as client:
+        auth = bearer(await mint(client, "https://www.googleapis.com", user="p018"))
+        created = await client.post(
+            "https://www.googleapis.com/drive/v3/files",
+            headers=auth,
+            json={"name": "Totals", "mimeType": "application/vnd.google-apps.spreadsheet"},
+        )
+        base = f"https://sheets.googleapis.com/v4/spreadsheets/{created.json()['id']}/values/"
+        inputs = [[2, "=1+2", "=SUM(A1:B1)*2", "=D1", "=1/0"]]
+        put = await client.put(
+            base + "A1:E1?valueInputOption=USER_ENTERED", headers=auth, json={"values": inputs}
+        )
+        assert put.status_code == 200
+
+        async def read(mode: str) -> list[Any]:
+            reply = await client.get(base + "A1:F1", params={"valueRenderOption": mode}, headers=auth)
+            return reply.json()["values"][0]
+
+        assert await read("FORMULA") == inputs[0]
+        assert await read("UNFORMATTED_VALUE") == [2, 3, 10, "#REF!", "#DIV/0!"]
+        for address, value in [("A1", 5), ("F1", "=1+2")]:
+            await client.put(
+                base + address + "?valueInputOption=RAW", headers=auth, json={"values": [[value]]}
+            )
+        assert await read("FORMATTED_VALUE") == ["5", "3", "16", "#REF!", "#DIV/0!", "=1+2"]

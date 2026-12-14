@@ -225,7 +225,7 @@ async def test_notion_mcp_end_to_end(make_client: Any) -> None:
                 "API-get-block-children",
                 "API-patch-block-children",
                 "API-retrieve-a-database",
-                "API-post-database-query",
+                "API-query-data-source",
                 "API-create-a-comment",
             ],
             domain_resource_uri="emulators://notion/workspace",
@@ -260,8 +260,8 @@ async def test_notion_mcp_end_to_end(make_client: Any) -> None:
         rows = await _call_tool(
             client,
             base,
-            "API-post-database-query",
-            {"database_id": database_id, "page_size": 5},
+            "API-query-data-source",
+            {"data_source_id": db["data_sources"][0]["id"], "page_size": 5},
         )
         assert rows["object"] == "list"
         assert len(rows["results"]) >= 1
@@ -281,7 +281,7 @@ async def test_notion_mcp_end_to_end(make_client: Any) -> None:
             client,
             base,
             "API-patch-page",
-            {"page_id": page_id, "icon": {"type": "emoji", "emoji": "📝"}},
+            {"page_id": page_id, "icon": {"emoji": "📝"}},
         )
         assert patched["icon"]["emoji"] == "📝"
 
@@ -311,7 +311,7 @@ async def test_notion_mcp_end_to_end(make_client: Any) -> None:
             client,
             base,
             "API-create-a-comment",
-            {"parent": {"page_id": page_id}, "rich_text": "Comment via Notion MCP"},
+            {"parent": {"page_id": page_id}, "rich_text": [{"text": {"content": "Comment via Notion MCP"}}]},
         )
         assert comment["object"] == "comment"
         assert comment["rich_text"][0]["plain_text"] == "Comment via Notion MCP"
@@ -363,7 +363,10 @@ async def test_atlassian_mcp_end_to_end(make_client: Any) -> None:
         issue_key = created_issue["key"]
         assert issue_key.startswith("ENG-")
 
-        issue = await _call_tool(client, base, "getJiraIssue", {"issueIdOrKey": issue_key})
+        clouds = await _call_tool(client, base, "getAccessibleAtlassianResources")
+        issue = await _call_tool(
+            client, base, "getJiraIssue", {"cloudId": clouds[0]["id"], "issueIdOrKey": issue_key}
+        )
         assert issue["fields"]["summary"] == "MCP Jira audit task"
 
         comment = await _call_tool(
@@ -516,35 +519,47 @@ async def test_twilio_mcp_end_to_end(make_client: Any) -> None:
             prompt_args={"to": "+14165550141", "purpose": "tax filing reminder"},
         )
 
-        account = await _call_tool(client, base, "TwilioApiV2010--FetchAccount")
+        sid = (await client.get(base + "/_emulator/info")).json()["credentials"]["account_sid"]
+        account = await _call_tool(client, base, "TwilioApiV2010--FetchAccount", {"Sid": sid})
         assert account["status"] == "active"
 
-        numbers = await _call_tool(client, base, "TwilioApiV2010--ListIncomingPhoneNumber")
+        numbers = await _call_tool(
+            client, base, "TwilioApiV2010--ListIncomingPhoneNumber", {"AccountSid": sid}
+        )
         assert any(n["phone_number"] == "+14165550188" for n in numbers["incoming_phone_numbers"])
 
-        messages = await _call_tool(client, base, "TwilioApiV2010--ListMessage", {"PageSize": 5})
+        messages = await _call_tool(
+            client, base, "TwilioApiV2010--ListMessage", {"AccountSid": sid, "PageSize": 5}
+        )
         assert len(messages["messages"]) >= 1
 
         sent = await _call_tool(
             client,
             base,
             "TwilioApiV2010--CreateMessage",
-            {"To": "+14165550141", "Body": "MCP Twilio test SMS"},
+            {"AccountSid": sid, "From": "+14165550188", "To": "+14165550141", "Body": "MCP Twilio test SMS"},
         )
         msg_sid = sent["sid"]
         assert msg_sid.startswith("SM")
 
-        fetched = await _call_tool(client, base, "TwilioApiV2010--FetchMessage", {"Sid": msg_sid})
+        fetched = await _call_tool(
+            client, base, "TwilioApiV2010--FetchMessage", {"AccountSid": sid, "Sid": msg_sid}
+        )
         assert fetched["body"] == "MCP Twilio test SMS"
 
-        calls = await _call_tool(client, base, "TwilioApiV2010--ListCall", {"PageSize": 5})
+        calls = await _call_tool(client, base, "TwilioApiV2010--ListCall", {"AccountSid": sid, "PageSize": 5})
         assert len(calls["calls"]) >= 1
 
         new_call = await _call_tool(
             client,
             base,
             "TwilioApiV2010--CreateCall",
-            {"To": "+14165550141"},
+            {
+                "AccountSid": sid,
+                "From": "+14165550188",
+                "To": "+14165550141",
+                "Twiml": "<Response><Say>Hello</Say></Response>",
+            },
         )
         assert new_call["sid"].startswith("CA")
 

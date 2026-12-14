@@ -709,7 +709,7 @@ def register_directory_routes(app: FastAPI, ctx: ProviderContext) -> None:
         }
         ctx.store["webhook_subscriptions"].put(sub_rec)
         # Real PagerDuty returns delivery_method.secret on POST creation only.
-        return JSONResponse({"webhook_subscription": render_wire(sub_rec, request, ctx)}, status_code=201)
+        return JSONResponse({"webhook_subscription": render_wire(sub_rec, request, ctx)})
 
     @app.get("/webhook_subscriptions/{sub_id}")
     async def get_webhook_subscription(sub_id: str, request: Request) -> Record:

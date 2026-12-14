@@ -592,9 +592,10 @@ def _seed_conversations(
                     }
                 ],
             },
+            "topics": {"type": "topic.list", "topics": [], "total_count": 0},
             "teammates": {
                 "type": "admin.list",
-                "admins": teammates,
+                "teammates": teammates,
             },
             "custom_attributes": {
                 "client_id": client.id,
@@ -826,6 +827,7 @@ def _seed_help_center(ctx: ProviderContext, admins_by_world: dict[str, Record]) 
                     },
                     "statistics": {
                         "type": "article_statistics",
+                        "conversations": 0,
                         "views": 25 + article_seq * 11,
                         "conversions": 3 + article_seq,
                         "reactions": 5 + article_seq,
@@ -912,6 +914,12 @@ def _seed_tickets(
             },
             "ticket_type": {
                 "type": "ticket_type",
+                "category": "Customer",
+                "created_at": int(ctx.world.anchor.timestamp()),
+                "ticket_type_attributes": {
+                    "type": "ticket_type_attributes.list",
+                    "ticket_type_attributes": [],
+                },
                 "id": "1",
                 "name": "Client Support Request",
                 "description": "General client inquiry or support case",
@@ -941,6 +949,7 @@ def _seed_tickets(
                 "ticket_parts": [
                     {
                         "type": "ticket_part",
+                        "ticket_state": label,
                         "id": f"tp_{tid}_1",
                         "part_type": "note",
                         "body": f"<p>Linked to Halcyon case {case.number} ({case.priority} priority).</p>",

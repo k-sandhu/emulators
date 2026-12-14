@@ -5,7 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
 
+from emulators.core.errors import EmulatorError
 from emulators.core.provider import Provider, ProviderContext
 from emulators.core.store import Record
 from emulators.providers.github import common as c
@@ -56,17 +58,50 @@ class GitHub(Provider):
 
         @app.middleware("http")
         async def _github_headers(request: Request, call_next: Any) -> Response:
-            response: Response = await call_next(request)
             path = c.relative_path(request)
-            if not path.startswith("/_emulator") and not path.startswith("/login/oauth"):
-                used = c.next_seq(ctx, "rate_limit_used")
-                remaining = max(0, c.RATE_LIMIT_MAX - used)
-                response.headers.setdefault("X-GitHub-Api-Version", c.API_VERSION)
-                response.headers["X-RateLimit-Limit"] = str(c.RATE_LIMIT_MAX)
-                response.headers["X-RateLimit-Remaining"] = str(remaining)
-                response.headers["X-RateLimit-Used"] = str(used)
-                response.headers["X-RateLimit-Reset"] = str(ctx.clock.timestamp() + 3600)
-                response.headers["X-RateLimit-Resource"] = "search" if path.startswith("/search") else "core"
+            if path.startswith(("/_emulator", "/login/oauth")):
+                return await call_next(request)
+            try:
+                actor = c.authenticate(request, ctx, required=False)
+            except EmulatorError:
+                # Let authentication failures keep their own response and leave user budgets intact.
+                return await call_next(request)
+            resource = "core"
+            window = 3600
+            if actor:
+                identity = actor["login"]
+                limit = c.RATE_LIMIT_MAX
+                grant = ctx.tokens.resolve(c.extract_token(request))
+                enterprise_clients = (ctx.setting("ENTERPRISE_CLIENTS", "") or "").split(",")
+                if grant and grant.client_id and grant.client_id in enterprise_clients:
+                    limit = 15000
+            else:
+                identity = request.client.host if request.client else "local"
+                limit = 60
+            if path.startswith("/search/"):
+                resource = "code_search" if path == "/search/code" else "search"
+                window = 60
+                limit = 30 if actor and resource == "search" else 10
+            now = ctx.clock.timestamp()
+            # Reserve before dispatch so an exhausted write never reaches the repository.
+            buckets = ctx.store.meta.setdefault("github_rate_limits", {})
+            key = f"{resource}:{'user' if actor else 'ip'}:{identity}"
+            if key not in buckets or buckets[key]["reset"] <= now:
+                buckets[key] = {"used": 0, "reset": now + window}
+            bucket = buckets[key]
+            if bucket["used"] >= limit:
+                response = JSONResponse(
+                    self.error_body(403, "rate_limit", "API rate limit exceeded."), status_code=403
+                )
+            else:
+                bucket["used"] += 1
+                response = await call_next(request)
+            response.headers.setdefault("X-GitHub-Api-Version", c.API_VERSION)
+            response.headers["X-RateLimit-Limit"] = str(limit)
+            response.headers["X-RateLimit-Remaining"] = str(max(0, limit - bucket["used"]))
+            response.headers["X-RateLimit-Used"] = str(bucket["used"])
+            response.headers["X-RateLimit-Reset"] = str(bucket["reset"])
+            response.headers["X-RateLimit-Resource"] = resource
             return response
 
         for module in (auth, repos, issues, actions_search):

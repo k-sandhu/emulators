@@ -41,6 +41,7 @@ class McpTool:
     input_schema: dict[str, Any]
     handler: ToolHandler
     annotations: dict[str, Any] | None = None
+    execution: dict[str, Any] | None = None
 
     def to_wire(self) -> dict[str, Any]:
         schema = dict(self.input_schema)
@@ -51,8 +52,10 @@ class McpTool:
             "description": self.description,
             "inputSchema": schema,
         }
-        if self.annotations:
+        if self.annotations is not None:
             entry["annotations"] = self.annotations
+        if self.execution is not None:
+            entry["execution"] = self.execution
         return entry
 
 
@@ -146,6 +149,7 @@ class McpCallContext:
         self.user = user
         self.remote_base_url = remote_base_url.rstrip("/") if remote_base_url else None
         self._client: httpx.AsyncClient | None = None
+        self.access_token: str | None = None
         self._cached_tokens: dict[str, str] = {}
 
     async def client(self) -> httpx.AsyncClient:
@@ -184,6 +188,9 @@ class McpCallContext:
         app_only: bool | None = None,
         host: str | None = None,
     ) -> str:
+        if self.access_token:
+            # Keep the original scopes, lifetime and principal during nested requests.
+            return self.access_token
         effective_user = user if user is not None else self.user
         effective_app_only = (effective_user is None) if app_only is None else app_only
         cache_key = f"{effective_user}|{effective_app_only}|{','.join(scopes or [])}|{host or ''}"
@@ -283,10 +290,13 @@ class McpCallContext:
 
 
 def _validate_arguments(schema: dict[str, Any], arguments: dict[str, Any]) -> None:
-    required = schema.get("required", [])
-    missing = [field for field in required if field not in arguments or arguments[field] is None]
-    if missing:
-        raise McpError(-32602, f"Missing required argument(s): {', '.join(missing)}")
+    from jsonschema import Draft202012Validator
+
+    error = next(Draft202012Validator(schema).iter_errors(arguments), None)
+    if error is not None:
+        # A validation message may contain secrets from the rejected input.
+        path = ".".join(map(str, error.absolute_path)) or "arguments"
+        raise McpError(-32602, f"Invalid {path} ({error.validator}).")
 
 
 def _encode_tool_result(value: Any) -> dict[str, Any]:
@@ -350,6 +360,17 @@ class McpServer:
     async def aclose(self) -> None:
         await self.call_ctx.aclose()
 
+    async def handle_payload(self, payload: Any) -> dict[str, Any] | list[dict[str, Any]] | None:
+        """Both transports accept JSON-RPC batches and omit replies to notifications."""
+        if not isinstance(payload, list) or not payload:
+            return await self.handle_message(payload)
+        replies = []
+        for item in payload:
+            reply = await self.handle_message(item)
+            if reply is not None:
+                replies.append(reply)
+        return replies or None
+
     async def handle_message(self, payload: dict[str, Any]) -> dict[str, Any] | None:
         """Process one JSON-RPC 2.0 request/notification; returns ``None`` for notifications."""
         if not isinstance(payload, dict) or payload.get("jsonrpc") != "2.0":
@@ -369,7 +390,7 @@ class McpServer:
                 "id": req_id,
                 "error": {"code": -32600, "message": "Missing method."},
             }
-        params = payload.get("params") or {}
+        params = payload.get("params", {})
         if not isinstance(params, dict):
             if is_notification:
                 return None
@@ -434,7 +455,7 @@ class McpServer:
 
         if method == "tools/call":
             name = params.get("name")
-            arguments = params.get("arguments") or {}
+            arguments = params.get("arguments", {})
             if not isinstance(name, str) or name not in self._tools:
                 raise McpError(-32602, f"Unknown tool '{name}'.")
             if not isinstance(arguments, dict):

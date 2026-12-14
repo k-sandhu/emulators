@@ -14,6 +14,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 from emulators.core.clock import isoformat_z
+from emulators.mcp.mirrors import mirror_tools, xero
 from emulators.mcp.protocol import (
     McpCallContext,
     McpPrompt,
@@ -22,6 +23,7 @@ from emulators.mcp.protocol import (
     McpServerSpec,
     McpTool,
 )
+from emulators.mcp.servers._tools import alias, tool
 
 
 def _prompt_message(text: str) -> list[dict[str, Any]]:
@@ -1640,164 +1642,6 @@ async def _xero_headers(c: McpCallContext, tenant_id: str | None = None) -> dict
     return headers
 
 
-async def _xero_list_organisation_details(c: McpCallContext, args: dict[str, Any]) -> Any:
-    headers = await _xero_headers(c, args.get("tenantId"))
-    return await c.api_json("GET", "/api.xro/2.0/Organisation", host=_XERO_API_HOST, headers=headers)
-
-
-async def _xero_list_contacts(c: McpCallContext, args: dict[str, Any]) -> Any:
-    headers = await _xero_headers(c, args.get("tenantId"))
-    return await c.api_json(
-        "GET",
-        "/api.xro/2.0/Contacts",
-        host=_XERO_API_HOST,
-        params={
-            "page": args.get("page"),
-            "searchTerm": args.get("searchTerm"),
-            "where": args.get("where"),
-        },
-        headers=headers,
-    )
-
-
-async def _xero_create_contact(c: McpCallContext, args: dict[str, Any]) -> Any:
-    headers = await _xero_headers(c, args.get("tenantId"))
-    contact: dict[str, Any] = {"Name": args["name"]}
-    if args.get("firstName"):
-        contact["FirstName"] = args["firstName"]
-    if args.get("lastName"):
-        contact["LastName"] = args["lastName"]
-    if args.get("email"):
-        contact["EmailAddress"] = args["email"]
-    if args.get("phone"):
-        contact["Phones"] = [{"PhoneType": "DEFAULT", "PhoneNumber": str(args["phone"])}]
-    return await c.api_json(
-        "POST",
-        "/api.xro/2.0/Contacts",
-        host=_XERO_API_HOST,
-        json_body={"Contacts": [contact]},
-        headers=headers,
-    )
-
-
-async def _xero_list_accounts(c: McpCallContext, args: dict[str, Any]) -> Any:
-    headers = await _xero_headers(c, args.get("tenantId"))
-    return await c.api_json(
-        "GET",
-        "/api.xro/2.0/Accounts",
-        host=_XERO_API_HOST,
-        params={"where": args.get("where"), "order": args.get("order")},
-        headers=headers,
-    )
-
-
-async def _xero_list_invoices(c: McpCallContext, args: dict[str, Any]) -> Any:
-    headers = await _xero_headers(c, args.get("tenantId"))
-    statuses = args.get("statuses")
-    if isinstance(statuses, list):
-        statuses = ",".join(str(s) for s in statuses)
-    contact_ids = args.get("contactIds")
-    if isinstance(contact_ids, list):
-        contact_ids = ",".join(str(cid) for cid in contact_ids)
-    return await c.api_json(
-        "GET",
-        "/api.xro/2.0/Invoices",
-        host=_XERO_API_HOST,
-        params={
-            "page": args.get("page"),
-            "Statuses": statuses,
-            "ContactIDs": contact_ids,
-            "where": args.get("where"),
-        },
-        headers=headers,
-    )
-
-
-async def _xero_create_invoice(c: McpCallContext, args: dict[str, Any]) -> Any:
-    headers = await _xero_headers(c, args.get("tenantId"))
-    lines = []
-    for item in args["lineItems"]:
-        line: dict[str, Any] = {
-            "Description": item["description"],
-            "Quantity": item.get("quantity", 1),
-            "UnitAmount": item["unitAmount"],
-            "AccountCode": str(item.get("accountCode", "4000")),
-        }
-        if item.get("taxType"):
-            line["TaxType"] = item["taxType"]
-        lines.append(line)
-    invoice: dict[str, Any] = {
-        "Type": args.get("type", "ACCREC"),
-        "Contact": {"ContactID": args["contactId"]},
-        "LineItems": lines,
-        "Status": args.get("status", "DRAFT"),
-    }
-    if args.get("reference"):
-        invoice["Reference"] = args["reference"]
-    if args.get("dueDate"):
-        invoice["DueDateString"] = args["dueDate"]
-    return await c.api_json(
-        "POST",
-        "/api.xro/2.0/Invoices",
-        host=_XERO_API_HOST,
-        json_body={"Invoices": [invoice]},
-        headers=headers,
-    )
-
-
-async def _xero_list_items(c: McpCallContext, args: dict[str, Any]) -> Any:
-    headers = await _xero_headers(c, args.get("tenantId"))
-    return await c.api_json(
-        "GET",
-        "/api.xro/2.0/Items",
-        host=_XERO_API_HOST,
-        params={"where": args.get("where"), "order": args.get("order")},
-        headers=headers,
-    )
-
-
-async def _xero_list_payments(c: McpCallContext, args: dict[str, Any]) -> Any:
-    headers = await _xero_headers(c, args.get("tenantId"))
-    return await c.api_json(
-        "GET",
-        "/api.xro/2.0/Payments",
-        host=_XERO_API_HOST,
-        params={"page": args.get("page"), "where": args.get("where")},
-        headers=headers,
-    )
-
-
-async def _xero_list_profit_and_loss(c: McpCallContext, args: dict[str, Any]) -> Any:
-    headers = await _xero_headers(c, args.get("tenantId"))
-    return await c.api_json(
-        "GET",
-        "/api.xro/2.0/Reports/ProfitAndLoss",
-        host=_XERO_API_HOST,
-        params={
-            "fromDate": args.get("fromDate"),
-            "toDate": args.get("toDate"),
-            "periods": args.get("periods"),
-            "timeframe": args.get("timeframe"),
-        },
-        headers=headers,
-    )
-
-
-async def _xero_list_quotes(c: McpCallContext, args: dict[str, Any]) -> Any:
-    headers = await _xero_headers(c, args.get("tenantId"))
-    return await c.api_json(
-        "GET",
-        "/api.xro/2.0/Quotes",
-        host=_XERO_API_HOST,
-        params={
-            "page": args.get("page"),
-            "Status": args.get("status"),
-            "ContactID": args.get("contactId"),
-        },
-        headers=headers,
-    )
-
-
 async def _xero_org_resource(c: McpCallContext) -> str:
     headers = await _xero_headers(c)
     org = await c.api_json("GET", "/api.xro/2.0/Organisation", host=_XERO_API_HOST, headers=headers)
@@ -1817,170 +1661,7 @@ XERO_SPEC = McpServerSpec(
         "server container is also packaged in docker/mcp/xero."
     ),
     instructions="Use Xero MCP tools to inspect organisation details, contacts, chart of accounts, invoices, and reports.",
-    tools=[
-        McpTool(
-            name="list-organisation-details",
-            description="Retrieve Xero organisation profile details for the connected tenant.",
-            input_schema={
-                "type": "object",
-                "properties": {"tenantId": {"type": "string", "description": "Optional Xero tenant UUID."}},
-            },
-            handler=_xero_list_organisation_details,
-        ),
-        McpTool(
-            name="list-contacts",
-            description="List Xero contacts with optional page, searchTerm, or where filter.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "page": {"type": "integer"},
-                    "searchTerm": {"type": "string"},
-                    "where": {"type": "string"},
-                    "tenantId": {"type": "string"},
-                },
-            },
-            handler=_xero_list_contacts,
-        ),
-        McpTool(
-            name="create-contact",
-            description="Create a new Xero customer or supplier contact.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "name": {"type": "string", "description": "Contact organisation or display name."},
-                    "firstName": {"type": "string"},
-                    "lastName": {"type": "string"},
-                    "email": {"type": "string"},
-                    "phone": {"type": "string"},
-                    "tenantId": {"type": "string"},
-                },
-                "required": ["name"],
-            },
-            handler=_xero_create_contact,
-        ),
-        McpTool(
-            name="list-accounts",
-            description="List the Xero chart of accounts.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "where": {"type": "string"},
-                    "order": {"type": "string"},
-                    "tenantId": {"type": "string"},
-                },
-            },
-            handler=_xero_list_accounts,
-        ),
-        McpTool(
-            name="list-invoices",
-            description="List Xero sales invoices (ACCREC) and bills (ACCPAY).",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "page": {"type": "integer"},
-                    "statuses": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Filter statuses such as ['AUTHORISED', 'PAID'].",
-                    },
-                    "contactIds": {"type": "array", "items": {"type": "string"}},
-                    "where": {"type": "string"},
-                    "tenantId": {"type": "string"},
-                },
-            },
-            handler=_xero_list_invoices,
-        ),
-        McpTool(
-            name="create-invoice",
-            description="Create a Xero sales invoice (ACCREC) or bill (ACCPAY).",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "contactId": {"type": "string", "description": "Xero ContactID UUID."},
-                    "type": {
-                        "type": "string",
-                        "enum": ["ACCREC", "ACCPAY"],
-                        "description": "Invoice type (default ACCREC).",
-                    },
-                    "lineItems": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "description": {"type": "string"},
-                                "quantity": {"type": "number"},
-                                "unitAmount": {"type": "number"},
-                                "accountCode": {"type": "string"},
-                                "taxType": {"type": "string"},
-                            },
-                            "required": ["description", "unitAmount"],
-                        },
-                    },
-                    "reference": {"type": "string"},
-                    "dueDate": {"type": "string", "description": "Due date (YYYY-MM-DD)."},
-                    "status": {"type": "string", "enum": ["DRAFT", "SUBMITTED", "AUTHORISED"]},
-                    "tenantId": {"type": "string"},
-                },
-                "required": ["contactId", "lineItems"],
-            },
-            handler=_xero_create_invoice,
-        ),
-        McpTool(
-            name="list-items",
-            description="List Xero catalog service/product items.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "where": {"type": "string"},
-                    "order": {"type": "string"},
-                    "tenantId": {"type": "string"},
-                },
-            },
-            handler=_xero_list_items,
-        ),
-        McpTool(
-            name="list-payments",
-            description="List Xero invoice and bill payments.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "page": {"type": "integer"},
-                    "where": {"type": "string"},
-                    "tenantId": {"type": "string"},
-                },
-            },
-            handler=_xero_list_payments,
-        ),
-        McpTool(
-            name="list-profit-and-loss",
-            description="Run the Xero accrual Profit and Loss report.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "fromDate": {"type": "string", "description": "Start date (YYYY-MM-DD)."},
-                    "toDate": {"type": "string", "description": "End date (YYYY-MM-DD)."},
-                    "periods": {"type": "integer"},
-                    "timeframe": {"type": "string", "enum": ["MONTH", "QUARTER", "YEAR"]},
-                    "tenantId": {"type": "string"},
-                },
-            },
-            handler=_xero_list_profit_and_loss,
-        ),
-        McpTool(
-            name="list-quotes",
-            description="List Xero sales quotes.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "page": {"type": "integer"},
-                    "status": {"type": "string"},
-                    "contactId": {"type": "string"},
-                    "tenantId": {"type": "string"},
-                },
-            },
-            handler=_xero_list_quotes,
-        ),
-    ],
+    tools=mirror_tools("xero", xero),
     resources=[
         McpResource(
             uri="xero://organisation/details",
@@ -3568,6 +3249,85 @@ ROOT_SPEC = McpServerSpec(
             ),
         ),
     ],
+)
+
+
+async def _alpaca_configuration(call: McpCallContext, _args: dict[str, Any]) -> Any:
+    return await call.api_json("GET", "/v2/account/configurations", host=_ALPACA_PAPER_HOST, use_bearer=True)
+
+
+async def _local_request(call: McpCallContext, args: dict[str, Any]) -> Any:
+    """Restrict generic adapters to the selected provider and a versioned REST path."""
+    import re
+
+    path = args["path"]
+    prefix = "/v1/" if call.provider == "stripe" else "/v2/"
+    if not path.startswith(prefix) or not re.fullmatch(r"/[A-Za-z0-9_/-]+", path) or "//" in path:
+        raise ValueError("Expected a provider-relative API path.")
+    method = args.get("method", "GET")
+    query = args.get("params", {})
+    body = args.get("body", {})
+    if call.provider == "stripe":
+        return await call.api_json(method, path, params=query, data=body or None, use_bearer=True)
+    return await call.api_json(method, path, params=query, json_body=body or None, use_bearer=True)
+
+
+async def _stripe_search(call: McpCallContext, args: dict[str, Any]) -> Any:
+    query = args["query"].lower()
+    return [
+        {"name": t.name, "description": t.description, "inputSchema": t.input_schema}
+        for t in STRIPE_SPEC.tools
+        if not t.name.startswith("stripe_api_") and query in (t.name + " " + t.description).lower()
+    ]
+
+
+_request_props = {"path": {"type": "string"}, "params": {"type": "object"}, "body": {"type": "object"}}
+STRIPE_SPEC.tools.extend(
+    [
+        tool(
+            "stripe_api_search",
+            "Search the locally implemented Stripe methods.",
+            _stripe_search,
+            {"query": {"type": "string"}},
+            "query",
+        ),
+        tool(
+            "stripe_api_read",
+            "Read a local Stripe REST resource.",
+            _local_request,
+            {**_request_props, "method": {"const": "GET"}},
+            "path",
+        ),
+        tool(
+            "stripe_api_write",
+            "Modify a local Stripe REST resource.",
+            _local_request,
+            {**_request_props, "method": {"enum": ["POST", "PATCH", "PUT", "DELETE"]}},
+            "method",
+            "path",
+        ),
+    ]
+)
+SQUARE_SPEC.tools.append(
+    tool(
+        "make_api_request",
+        "Call the local Square v2 API.",
+        _local_request,
+        {**_request_props, "method": {"enum": ["GET", "POST", "PUT", "DELETE", "PATCH"]}},
+        "method",
+        "path",
+    )
+)
+PLAID_SPEC.tools.append(alias(PLAID_SPEC, "get_item", "plaid_debug_item"))
+ALPACA_SPEC.tools.append(
+    tool("get_account_config", "Read the account trading restrictions.", _alpaca_configuration, {})
+)
+ALPHAVANTAGE_SPEC.tools.extend(
+    [
+        alias(ALPHAVANTAGE_SPEC, t.name, t.name.upper())
+        for t in ALPHAVANTAGE_SPEC.tools
+        if t.name != "set_simulated_price"
+    ]
 )
 
 

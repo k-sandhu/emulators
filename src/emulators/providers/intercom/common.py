@@ -213,6 +213,7 @@ def paginate(
         next_cursor = {
             "page": current_page + 1,
             "starting_after": encode_cursor(next_offset),
+            "per_page": per_page,
         }
 
     return {

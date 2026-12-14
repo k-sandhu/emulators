@@ -32,6 +32,7 @@ from emulators.mcp.protocol import (
     McpServerSpec,
     McpTool,
 )
+from emulators.mcp.servers._tools import tool
 from emulators.providers.s3.auth import primary_credentials
 from emulators.providers.s3.sigv4 import presign_url as sigv4_presign_url
 from emulators.providers.s3.sigv4 import sign_v4
@@ -3074,6 +3075,53 @@ EASYPOST_SPEC = McpServerSpec(
     ],
 )
 
+
+async def _aws_s3_command(call: McpCallContext, args: dict[str, Any]) -> Any:
+    """Parse a small subset of CLI syntax without invoking a shell or the real CLI."""
+    import shlex
+
+    words = shlex.split(args["cli_command"])
+    if words[:2] != ["aws", "s3api"] or len(words) < 3:
+        raise ValueError("Only local aws s3api reads are available.")
+    if words[2:] == ["list-buckets"]:
+        result = await _s3_list_buckets(call, {})
+        return {
+            "Buckets": [
+                {"Name": b["name"], "CreationDate": b.get("creation_date")} for b in result["buckets"]
+            ]
+        }
+    if words[2] == "list-objects-v2" and len(words[3:]) % 2 == 0:
+        options = {}
+        for field, value in zip(words[3::2], words[4::2], strict=True):
+            if field not in ("--bucket", "--prefix", "--max-keys", "--delimiter", "--continuation-token"):
+                raise ValueError("Unsupported S3 option.")
+            options[field[2:].replace("-", "_")] = value
+        return await _s3_list_objects(call, options)
+    raise ValueError("Unsupported S3 operation.")
+
+
+S3_SPEC.tools.append(
+    tool(
+        "aws___call_aws",
+        "Read local S3 bucket or object lists.",
+        _aws_s3_command,
+        {"cli_command": {"type": "string"}},
+        "cli_command",
+    )
+)
+FILESYSTEM_SPEC.tools.append(
+    tool(
+        "read_text_file",
+        "Read UTF-8 text from a permitted file.",
+        _fs_read_file,
+        {
+            "path": {"type": "string"},
+            "head": {"type": "integer", "minimum": 0},
+            "tail": {"type": "integer", "minimum": 0},
+        },
+        "path",
+    )
+)
 
 SPECS: dict[str, McpServerSpec] = {
     "filesystem": FILESYSTEM_SPEC,
