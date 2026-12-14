@@ -40,7 +40,7 @@ export function renderOverviewPage(container, overview, callbacks) {
     <div class="stat-strip">
       <div class="stat-cell">
         <div class="stat-label">Loaded Providers</div>
-        <div class="stat-value">${formatNumber(t.providers)}</div>
+        <div class="stat-value">${formatNumber(t.providers)}${t.discovered_providers && t.providers < t.discovered_providers ? ` <span class="small muted" style="font-weight:500">/ ${formatNumber(t.discovered_providers)}</span>` : ""}</div>
         <div class="stat-sub">${Object.keys(overview.profiles).length} domain profiles</div>
       </div>
       <div class="stat-cell">
@@ -80,6 +80,7 @@ export function renderOverviewPage(container, overview, callbacks) {
     </div>
 
     <div id="ovCatalog"></div>
+    <div id="ovEcosystem"></div>
   `;
 
   container.querySelector("#ovOpenWorld").onclick = () => callbacks.onNavigate("#world");
@@ -153,14 +154,227 @@ export function renderOverviewPage(container, overview, callbacks) {
 
   container.querySelector("#ovProviderSearch").addEventListener("input", (e) => {
     localFilter = e.target.value;
-    renderCatalog();
+    function renderEcosystem() {
+    const eco = overview.ecosystem;
+    const host = container.querySelector("#ovEcosystem");
+    if (!eco || !host) return;
+    const pkgs = eco.repo_packages || {};
+    const allPlugins = [
+      ...(pkgs.data_plugins || []).map((x) => ({ ...x, kind: "Data plugin" })),
+      ...(pkgs.topology_plugins || []).map((x) => ({ ...x, kind: "Topology plugin" })),
+      ...(pkgs.integration_plugins || []).map((x) => ({ ...x, kind: "Integration plugin" })),
+      ...(pkgs.legacy_plugins || []).map((x) => ({ ...x, kind: "Legacy exchange" })),
+    ];
+    const unloaded = t.unloaded_providers || [];
+    const parts = [];
+    if (unloaded.length) {
+      parts.push(`
+        <div class="panel" style="border-color:var(--warn)">
+          <div class="panel-head">
+            <h4>Subset mode active (${unloaded.length} additional providers available)</h4>
+            <span class="small muted">Start without <code>--providers</code> or <code>--profile</code> to load all ${formatNumber(t.discovered_providers)} systems</span>
+          </div>
+          <div class="panel-body">
+            <div class="btn-row">${unloaded.map((n) => `<span class="chip mono">${esc(n)}</span>`).join("")}</div>
+          </div>
+        </div>
+      `);
+    }
+    if (allPlugins.length || (eco.mcp_sidecars && eco.mcp_sidecars.length)) {
+      parts.push(`
+        <div class="panel">
+          <div class="panel-head">
+            <h4>Optional Companion Plugins &amp; Sidecars</h4>
+            <span class="small muted">Active data plugin: <code>${esc(overview.data_plugin)}</code> · Installed plugins: ${eco.installed_data_plugins.length} data, ${eco.installed_topologies.length} topologies</span>
+          </div>
+          <div class="panel-body tight">
+            <table class="data-table">
+              <thead><tr><th>Package</th><th>Type</th><th>Entries / CLI</th><th>Description</th><th>Status</th></tr></thead>
+              <tbody>
+                ${allPlugins
+                  .map(
+                    (p) => `
+                  <tr>
+                    <td><div class="mono small">${esc(p.package)}</div><div class="small muted mono">${esc(p.path)}</div></td>
+                    <td><span class="chip">${esc(p.kind)}</span></td>
+                    <td class="mono small">${esc([...(p.entries || []), ...(p.scripts || [])].join(", ") || "—")}</td>
+                    <td class="secondary">${esc(p.description)}</td>
+                    <td><span class="status-pill ${p.installed ? "ok" : "info"}">${p.installed ? "installed" : "optional wheel"}</span></td>
+                  </tr>`
+                  )
+                  .join("")}
+                ${(eco.mcp_sidecars || [])
+                  .map(
+                    (s) => `
+                  <tr>
+                    <td class="mono small">${esc(s.package || s.provider)}</td>
+                    <td><span class="chip mcp">Node MCP sidecar</span></td>
+                    <td class="mono small">${esc(s.provider)} ${esc(s.version)}</td>
+                    <td class="secondary">Pinned upstream Node MCP container in <code>docker/mcp/${esc(s.provider)}</code></td>
+                    <td><span class="status-pill info">docker sidecar</span></td>
+                  </tr>`
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `);
+    }
+    host.innerHTML = parts.join("");
+  }
+
+  renderCatalog();
+  renderEcosystem();
   });
   container.querySelector("#ovOfficialOnly").addEventListener("change", (e) => {
     onlyMcpOfficial = e.target.checked;
-    renderCatalog();
-  });
+    function renderEcosystem() {
+    const eco = overview.ecosystem;
+    const host = container.querySelector("#ovEcosystem");
+    if (!eco || !host) return;
+    const pkgs = eco.repo_packages || {};
+    const allPlugins = [
+      ...(pkgs.data_plugins || []).map((x) => ({ ...x, kind: "Data plugin" })),
+      ...(pkgs.topology_plugins || []).map((x) => ({ ...x, kind: "Topology plugin" })),
+      ...(pkgs.integration_plugins || []).map((x) => ({ ...x, kind: "Integration plugin" })),
+      ...(pkgs.legacy_plugins || []).map((x) => ({ ...x, kind: "Legacy exchange" })),
+    ];
+    const unloaded = t.unloaded_providers || [];
+    const parts = [];
+    if (unloaded.length) {
+      parts.push(`
+        <div class="panel" style="border-color:var(--warn)">
+          <div class="panel-head">
+            <h4>Subset mode active (${unloaded.length} additional providers available)</h4>
+            <span class="small muted">Start without <code>--providers</code> or <code>--profile</code> to load all ${formatNumber(t.discovered_providers)} systems</span>
+          </div>
+          <div class="panel-body">
+            <div class="btn-row">${unloaded.map((n) => `<span class="chip mono">${esc(n)}</span>`).join("")}</div>
+          </div>
+        </div>
+      `);
+    }
+    if (allPlugins.length || (eco.mcp_sidecars && eco.mcp_sidecars.length)) {
+      parts.push(`
+        <div class="panel">
+          <div class="panel-head">
+            <h4>Optional Companion Plugins &amp; Sidecars</h4>
+            <span class="small muted">Active data plugin: <code>${esc(overview.data_plugin)}</code> · Installed plugins: ${eco.installed_data_plugins.length} data, ${eco.installed_topologies.length} topologies</span>
+          </div>
+          <div class="panel-body tight">
+            <table class="data-table">
+              <thead><tr><th>Package</th><th>Type</th><th>Entries / CLI</th><th>Description</th><th>Status</th></tr></thead>
+              <tbody>
+                ${allPlugins
+                  .map(
+                    (p) => `
+                  <tr>
+                    <td><div class="mono small">${esc(p.package)}</div><div class="small muted mono">${esc(p.path)}</div></td>
+                    <td><span class="chip">${esc(p.kind)}</span></td>
+                    <td class="mono small">${esc([...(p.entries || []), ...(p.scripts || [])].join(", ") || "—")}</td>
+                    <td class="secondary">${esc(p.description)}</td>
+                    <td><span class="status-pill ${p.installed ? "ok" : "info"}">${p.installed ? "installed" : "optional wheel"}</span></td>
+                  </tr>`
+                  )
+                  .join("")}
+                ${(eco.mcp_sidecars || [])
+                  .map(
+                    (s) => `
+                  <tr>
+                    <td class="mono small">${esc(s.package || s.provider)}</td>
+                    <td><span class="chip mcp">Node MCP sidecar</span></td>
+                    <td class="mono small">${esc(s.provider)} ${esc(s.version)}</td>
+                    <td class="secondary">Pinned upstream Node MCP container in <code>docker/mcp/${esc(s.provider)}</code></td>
+                    <td><span class="status-pill info">docker sidecar</span></td>
+                  </tr>`
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `);
+    }
+    host.innerHTML = parts.join("");
+  }
 
   renderCatalog();
+  renderEcosystem();
+  });
+
+  function renderEcosystem() {
+    const eco = overview.ecosystem;
+    const host = container.querySelector("#ovEcosystem");
+    if (!eco || !host) return;
+    const pkgs = eco.repo_packages || {};
+    const allPlugins = [
+      ...(pkgs.data_plugins || []).map((x) => ({ ...x, kind: "Data plugin" })),
+      ...(pkgs.topology_plugins || []).map((x) => ({ ...x, kind: "Topology plugin" })),
+      ...(pkgs.integration_plugins || []).map((x) => ({ ...x, kind: "Integration plugin" })),
+      ...(pkgs.legacy_plugins || []).map((x) => ({ ...x, kind: "Legacy exchange" })),
+    ];
+    const unloaded = t.unloaded_providers || [];
+    const parts = [];
+    if (unloaded.length) {
+      parts.push(`
+        <div class="panel" style="border-color:var(--warn)">
+          <div class="panel-head">
+            <h4>Subset mode active (${unloaded.length} additional providers available)</h4>
+            <span class="small muted">Start without <code>--providers</code> or <code>--profile</code> to load all ${formatNumber(t.discovered_providers)} systems</span>
+          </div>
+          <div class="panel-body">
+            <div class="btn-row">${unloaded.map((n) => `<span class="chip mono">${esc(n)}</span>`).join("")}</div>
+          </div>
+        </div>
+      `);
+    }
+    if (allPlugins.length || (eco.mcp_sidecars && eco.mcp_sidecars.length)) {
+      parts.push(`
+        <div class="panel">
+          <div class="panel-head">
+            <h4>Optional Companion Plugins &amp; Sidecars</h4>
+            <span class="small muted">Active data plugin: <code>${esc(overview.data_plugin)}</code> · Installed plugins: ${eco.installed_data_plugins.length} data, ${eco.installed_topologies.length} topologies</span>
+          </div>
+          <div class="panel-body tight">
+            <table class="data-table">
+              <thead><tr><th>Package</th><th>Type</th><th>Entries / CLI</th><th>Description</th><th>Status</th></tr></thead>
+              <tbody>
+                ${allPlugins
+                  .map(
+                    (p) => `
+                  <tr>
+                    <td><div class="mono small">${esc(p.package)}</div><div class="small muted mono">${esc(p.path)}</div></td>
+                    <td><span class="chip">${esc(p.kind)}</span></td>
+                    <td class="mono small">${esc([...(p.entries || []), ...(p.scripts || [])].join(", ") || "—")}</td>
+                    <td class="secondary">${esc(p.description)}</td>
+                    <td><span class="status-pill ${p.installed ? "ok" : "info"}">${p.installed ? "installed" : "optional wheel"}</span></td>
+                  </tr>`
+                  )
+                  .join("")}
+                ${(eco.mcp_sidecars || [])
+                  .map(
+                    (s) => `
+                  <tr>
+                    <td class="mono small">${esc(s.package || s.provider)}</td>
+                    <td><span class="chip mcp">Node MCP sidecar</span></td>
+                    <td class="mono small">${esc(s.provider)} ${esc(s.version)}</td>
+                    <td class="secondary">Pinned upstream Node MCP container in <code>docker/mcp/${esc(s.provider)}</code></td>
+                    <td><span class="status-pill info">docker sidecar</span></td>
+                  </tr>`
+                  )
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `);
+    }
+    host.innerHTML = parts.join("");
+  }
+
+  renderCatalog();
+  renderEcosystem();
 }
 
 /* --- 2. Shared Synthetic World Explorer ---------------------------------------------- */

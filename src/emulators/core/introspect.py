@@ -13,8 +13,10 @@ import dataclasses
 import functools
 import inspect
 import json
+import pkgutil
 import re
 import time
+import tomllib
 import zipfile
 from collections import Counter
 from collections.abc import Iterable, Iterator
@@ -77,7 +79,8 @@ CATEGORY_MAP: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Healthcare & Life Sciences", ("epic", "cerner", "healthcare", "lis", "benchling")),
     ("Warehouse & Logistics", ("shipbob", "cin7", "onfleet", "samsara", "project44", "easypost", "amadeus")),
     ("Storage & File Transfer", ("filesystem", "sftp", "s3")),
-    ("Legal, Education & Compliance", ("clio", "canvas", "checkr")),
+    ("HR, Recruiting & Payroll", ("bamboohr", "greenhouse", "gusto", "checkr")),
+    ("Legal & Education", ("clio", "canvas")),
 )
 
 _PROVIDER_CATEGORY: dict[str, str] = {prov: cat for cat, members in CATEGORY_MAP for prov in members}
@@ -351,6 +354,11 @@ _BOARD_COLLECTION_HINTS: set[str] = {
     "draft_orders",
     "conversions",
     "candidates",
+    "applications",
+    "time_off_requests",
+    "offers",
+    "goals",
+    "jobs",
 }
 
 _TIMELINE_COLLECTION_HINTS: set[str] = {
@@ -1692,10 +1700,110 @@ def _world_summary(hub: EmulatorHub) -> dict[str, Any]:
     }
 
 
+@functools.lru_cache(maxsize=1)
+def _discovered_provider_names() -> list[str]:
+    import emulators.providers as root
+
+    return sorted(info.name for info in pkgutil.iter_modules(root.__path__) if not info.name.startswith("_"))
+
+
+@functools.lru_cache(maxsize=1)
+def _discover_repo_ecosystem() -> dict[str, Any]:
+    """Scan installed entry points and in-repo optional plugin packages without importing them."""
+    from emulators.core.data_plugins import list_data_plugins
+    from emulators.topologies import installed as installed_topologies
+
+    try:
+        installed_data = list_data_plugins()
+    except Exception:
+        installed_data = ["halcyon"]
+    try:
+        installed_topo = sorted(installed_topologies().keys())
+    except Exception:
+        installed_topo = []
+
+    repo = _repo_root()
+    repo_packages: dict[str, list[dict[str, Any]]] = {
+        "data_plugins": [],
+        "topology_plugins": [],
+        "integration_plugins": [],
+        "legacy_plugins": [],
+    }
+    dir_map = (
+        ("data-plugins", "data_plugins"),
+        ("topology-plugins", "topology_plugins"),
+        ("integration-plugins", "integration_plugins"),
+        ("legacy-plugins", "legacy_plugins"),
+    )
+    if repo is not None:
+        for folder, key in dir_map:
+            base = repo / folder
+            if not base.is_dir():
+                continue
+            for pkg_dir in sorted(p for p in base.iterdir() if p.is_dir()):
+                pyproject = pkg_dir / "pyproject.toml"
+                if not pyproject.is_file():
+                    continue
+                try:
+                    parsed = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                proj = parsed.get("project", {})
+                eps = proj.get("entry-points", {})
+                entry_names = sorted(
+                    ep_name for grp in eps.values() if isinstance(grp, dict) for ep_name in grp
+                )
+                scripts = sorted((proj.get("scripts") or {}).keys())
+                is_installed = False
+                if key == "data_plugins":
+                    is_installed = bool(entry_names) and all(n in installed_data for n in entry_names)
+                elif key == "topology_plugins":
+                    is_installed = bool(entry_names) and all(n in installed_topo for n in entry_names)
+                repo_packages[key].append(
+                    {
+                        "id": pkg_dir.name,
+                        "package": proj.get("name", pkg_dir.name),
+                        "description": proj.get("description", ""),
+                        "path": f"{folder}/{pkg_dir.name}",
+                        "entries": entry_names,
+                        "scripts": scripts,
+                        "installed": is_installed,
+                    }
+                )
+
+    mcp_sidecars: list[dict[str, Any]] = []
+    if repo is not None:
+        servers_json = repo / "docker" / "mcp" / "servers.json"
+        if servers_json.is_file():
+            try:
+                raw = json.loads(servers_json.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    for sname, cfg in sorted(raw.items()):
+                        if isinstance(cfg, dict):
+                            mcp_sidecars.append(
+                                {
+                                    "provider": sname,
+                                    "package": cfg.get("package", ""),
+                                    "version": cfg.get("version", ""),
+                                }
+                            )
+            except Exception:
+                pass
+
+    return {
+        "installed_data_plugins": installed_data,
+        "installed_topologies": installed_topo,
+        "repo_packages": repo_packages,
+        "mcp_sidecars": mcp_sidecars,
+    }
+
+
 def build_hub_overview(hub: EmulatorHub, base_url: str) -> dict[str, Any]:
     """Fast hub-wide snapshot for the Workbench command center and sidebar."""
     mcp_specs = _cached_mcp_specs()
     docs_dir = (_repo_root() / "docs" / "providers") if _repo_root() else None
+    discovered_names = _discovered_provider_names()
+    ecosystem = _discover_repo_ecosystem()
 
     providers_list: list[dict[str, Any]] = []
     total_records_all = 0
@@ -1774,6 +1882,8 @@ def build_hub_overview(hub: EmulatorHub, base_url: str) -> dict[str, Any]:
         "base_url": base_url.rstrip("/"),
         "totals": {
             "providers": len(providers_list),
+            "discovered_providers": len(discovered_names),
+            "unloaded_providers": sorted(set(discovered_names) - set(hub.providers)),
             "records": total_records_all,
             "requests": total_requests_all,
             "faults": total_faults_all,
@@ -1785,6 +1895,7 @@ def build_hub_overview(hub: EmulatorHub, base_url: str) -> dict[str, Any]:
         "profiles": {k: list(v) for k, v in sorted(PROFILES.items())},
         "data_packs": {k: v["description"] for k, v in sorted(BUILTIN_DATA_PACKS.items())},
         "topologies": topologies,
+        "ecosystem": ecosystem,
         "world": _world_summary(hub),
         "providers": providers_list,
     }

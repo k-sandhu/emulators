@@ -1,7 +1,7 @@
 # Provider Reference
 
 See [System & MCP Coverage](../coverage.md) for the full domain matrix, [Native MCP Servers](mcp-servers.md)
-for all 55 built-in MCP 2025-03-26 servers, and the [official MCP inventory](mcp.md) for pinned upstream
+for all 58 built-in MCP 2025-03-26 servers, and the [official MCP inventory](mcp.md) for pinned upstream
 Node MCP packages.
 
 One page per emulator: hostnames, auth flows and test credentials, endpoint tables, seeded data
@@ -62,10 +62,13 @@ known gaps. Live credentials and seeded IDs for the current seed are always avai
 | Storage, POSIX Filesystems & File Transfer | Virtual POSIX Filesystem & WebDAV (`filesystem`, 44150) | [filesystem.md](filesystem.md) |
 | Storage, POSIX Filesystems & File Transfer | SFTP Server & SFTPGo API (`sftp`, 44151) | [sftp.md](sftp.md) |
 | Storage, POSIX Filesystems & File Transfer | Amazon S3 / MinIO Object Storage (`s3`, 44156) | [s3.md](s3.md) |
-| Legal, Insurance, Education & Compliance | Clio Manage (`clio`, 44136) | [clio.md](clio.md) |
-| Legal, Insurance, Education & Compliance | Root Platform (`root`, 44133) | [root.md](root.md) |
-| Legal, Insurance, Education & Compliance | Canvas LMS (`canvas`, 44135) | [canvas.md](canvas.md) |
-| Legal, Insurance, Education & Compliance | Checkr (`checkr`, 44134) | [checkr.md](checkr.md) |
+| HR, Recruiting & Payroll | BambooHR (`bamboohr`, 44167) | [bamboohr.md](bamboohr.md) |
+| HR, Recruiting & Payroll | Greenhouse Recruiting (Harvest API v1) (`greenhouse`, 44168) | [greenhouse.md](greenhouse.md) |
+| HR, Recruiting & Payroll | Gusto Payroll & HR API v1 (`gusto`, 44169) | [gusto.md](gusto.md) |
+| HR, Recruiting & Payroll | Checkr (`checkr`, 44134) | [checkr.md](checkr.md) |
+| Legal, Insurance & Education | Clio Manage (`clio`, 44136) | [clio.md](clio.md) |
+| Legal, Insurance & Education | Root Platform (`root`, 44133) | [root.md](root.md) |
+| Legal, Insurance & Education | Canvas LMS (`canvas`, 44135) | [canvas.md](canvas.md) |
 
 All providers are seeded from the same synthetic organization (see
 [architecture](../architecture.md)), share one clock, and expose the same control plane

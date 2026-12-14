@@ -96,7 +96,9 @@ function navigate(hash) {
 async function refreshOverview() {
   appState.overview = await api("/_emulator/ui/api/overview");
   const ov = appState.overview;
-  document.getElementById("hubMeta").textContent = `${ov.totals.providers} providers · ${ov.seed_mode}`;
+  const disc = ov.totals.discovered_providers || ov.totals.providers;
+  const countLabel = ov.totals.providers < disc ? `${ov.totals.providers}/${disc} providers` : `${ov.totals.providers} providers`;
+  document.getElementById("hubMeta").textContent = `${countLabel} · ${ov.seed_mode}`;
   document.getElementById("trafficBadge").textContent = String(ov.totals.requests);
   updateClockUI(ov.clock);
 

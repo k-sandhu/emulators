@@ -742,6 +742,15 @@ table.data-table td {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+table.data-table td .chip.link {
+  max-width: 190px;
+  white-space: nowrap;
+}
+table.data-table td .chip.link span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 table.data-table th:last-child, table.data-table td:last-child { padding-right: 14px; }
 table.data-table tr:last-child td { border-bottom: 0; }
 table.data-table tbody tr.clickable { cursor: pointer; }

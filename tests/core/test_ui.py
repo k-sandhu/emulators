@@ -14,7 +14,19 @@ from emulators.core.introspect import sniff_blob
 @pytest.fixture(scope="module")
 def ui_hub() -> EmulatorHub:
     return EmulatorHub(
-        providers=["github", "stripe", "slack", "salesforce", "filesystem", "epic", "linear", "lis"],
+        providers=[
+            "github",
+            "stripe",
+            "slack",
+            "salesforce",
+            "filesystem",
+            "epic",
+            "linear",
+            "lis",
+            "bamboohr",
+            "greenhouse",
+            "gusto",
+        ],
         seed_mode="minimal",
         anchor="2026-10-16",
     )
@@ -50,12 +62,28 @@ async def test_ui_shell_and_static_assets(client: httpx.AsyncClient) -> None:
 
 async def test_overview_world_and_cross_provider_search(client: httpx.AsyncClient) -> None:
     ov = (await client.get("/_emulator/ui/api/overview")).json()
-    assert ov["totals"]["providers"] == 8
+    assert ov["totals"]["providers"] == 11
+    assert ov["totals"]["discovered_providers"] == 58
+    assert len(ov["totals"]["unloaded_providers"]) == 47
+    assert "ecosystem" in ov
+    assert "halcyon" in ov["ecosystem"]["installed_data_plugins"]
     assert ov["totals"]["records"] > 0
-    assert ov["totals"]["mcp_servers"] == 8
-    assert ov["totals"]["mcp_tools"] > 50
+    assert ov["totals"]["mcp_servers"] == 11
+    assert ov["totals"]["mcp_tools"] > 80
     prov_names = {p["name"] for p in ov["providers"]}
-    assert prov_names == {"github", "stripe", "slack", "salesforce", "filesystem", "epic", "linear", "lis"}
+    assert prov_names == {
+        "github",
+        "stripe",
+        "slack",
+        "salesforce",
+        "filesystem",
+        "epic",
+        "linear",
+        "lis",
+        "bamboohr",
+        "greenhouse",
+        "gusto",
+    }
 
     world = (await client.get("/_emulator/ui/api/world")).json()
     assert world["org"]["name"] == "Halcyon Advisory Group"
@@ -122,6 +150,15 @@ async def test_blueprints_across_diverse_provider_architectures(client: httpx.As
     # 7. Linear GraphQL
     ln = (await client.get("/_emulator/ui/api/providers/linear/blueprint")).json()
     assert any(r["path"] == "/graphql" for r in ln["implementation"]["routes"])
+
+    # 8. HR & ATS providers (BambooHR, Greenhouse, Gusto) procedurally synthesize schemas, FKs, and MCP tools
+    for hr_prov in ("bamboohr", "greenhouse", "gusto"):
+        hr_bp = (await client.get(f"/_emulator/ui/api/providers/{hr_prov}/blueprint")).json()
+        assert hr_bp["provider"]["category"] == "HR, Recruiting & Payroll"
+        assert hr_bp["implementation"]["route_count"] >= 15
+        assert hr_bp["mcp"]["available"] is True
+        assert len(hr_bp["mcp"]["tools"]) >= 12
+        assert len(hr_bp["data_model"]["relations"]) >= 3
 
     # Unknown provider returns 404
     assert (await client.get("/_emulator/ui/api/providers/nope/blueprint")).status_code == 404

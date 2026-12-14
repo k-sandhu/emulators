@@ -12,6 +12,7 @@ import { buildProceduralRecordForm } from "./procedural.js";
 export function closeDrawer() {
   document.getElementById("drawer").classList.add("hidden");
   document.getElementById("drawerBackdrop").classList.add("hidden");
+  document.getElementById("drawerBody").innerHTML = "";
 }
 
 function openDrawerShell(title, subtitle = "", actionsHtml = "") {
