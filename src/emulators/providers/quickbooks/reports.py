@@ -12,7 +12,7 @@ from typing import Any
 
 from emulators.core.provider import ProviderContext
 from emulators.providers.quickbooks.common import fail, money, qbo_time, ref_value
-from emulators.providers.quickbooks.ledger import account_balances, parse_date, postings
+from emulators.providers.quickbooks.ledger import account_balances, allocated_amounts, parse_date, postings
 
 REPORTS = {
     "ProfitAndLoss",
@@ -146,7 +146,7 @@ def _cash_adjusted_postings(ctx: ProviderContext, params: dict[str, str]) -> lis
     all_postings = postings(ctx)
     if params.get("accounting_method", "").lower() != "cash":
         return all_postings
-    kept = [p for p in all_postings if p["txn_type"] not in ("Invoice", "Bill", "CreditMemo")]
+    kept = [p for p in all_postings if p["txn_type"] not in ("Invoice", "Bill", "CreditMemo", "VendorCredit")]
     by_source: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for posting in all_postings:
         by_source[(posting["txn_type"], posting["txn_id"])].append(posting)
@@ -167,7 +167,7 @@ def _cash_adjusted_postings(ctx: ProviderContext, params: dict[str, str]) -> lis
         for payment in ctx.store.collection(payment_type):
             if payment.get("_deleted") or payment.get("_voided"):
                 continue
-            if payment_type == "Payment" and not money(payment.get("TotalAmt")):
+            if not money(payment.get("TotalAmt")):
                 continue
             for line in payment.get("Line") or []:
                 for linked in line.get("LinkedTxn") or []:
@@ -513,99 +513,55 @@ def _aged(ctx: ProviderContext, params: dict[str, str], *, receivables: bool, de
     today = ctx.clock.now().date()
     as_of = parse_date(params.get("report_date") or params.get("end_date")) or today
     start_s = as_of.isoformat()
-    entity = "Invoice" if receivables else "Bill"
-    name_field = "CustomerRef" if receivables else "VendorRef"
     party_entity = "Customer" if receivables else "Vendor"
+    name_field = f"{party_entity}Ref"
+    party_filter = params.get(party_entity.lower())
     per_party: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
-    per_txn: list[dict[str, Any]] = []
     rows: list[dict[str, Any]] = []
-    eligible = [
-        txn
-        for txn in ctx.store.collection(entity)
-        if not txn.get("_deleted")
-        and not txn.get("_voided")
-        and (parse_date(txn.get("TxnDate")) or today) <= as_of
-        and (
-            not params.get("customer" if receivables else "vendor")
-            or ref_value(txn.get(name_field)) in params["customer" if receivables else "vendor"].split(",")
-        )
-    ]
-    paid: dict[str, float] = defaultdict(float)
-    for payment in ctx.store.collection("Payment" if receivables else "BillPayment"):
-        if (
-            payment.get("_deleted")
-            or payment.get("_voided")
-            or (parse_date(payment.get("TxnDate")) or today) > as_of
-        ):
-            continue
-        for line in payment.get("Line") or []:
-            for link in line.get("LinkedTxn") or []:
-                if link.get("TxnType") == entity:
-                    paid[str(link.get("TxnId"))] += money(line.get("Amount"))
-    eligible = [
-        {
-            **txn,
-            "Balance": money(money(txn.get("TotalAmt")) - paid[str(txn["Id"])] - money(txn.get("Deposit"))),
-        }
-        for txn in eligible
-    ]
-    for txn in eligible:
-        if txn.get("_deleted") or txn.get("_voided") or money(txn.get("Balance")) <= 0:
-            continue
-        txn_date = parse_date(txn.get("TxnDate"))
-        if txn_date and txn_date > as_of:
-            continue
-        party_id = str(ref_value(txn.get(name_field)) or "")
-        party = ctx.store.collection(party_entity).get(party_id)
-        party_name = str(
-            (party or {}).get("FullyQualifiedName") or (party or {}).get("DisplayName") or party_id
-        )
-        # roll jobs up to the parent customer in the summary report
-        display_name = party_name
-        if receivables and not detail and party is not None and party.get("ParentRef"):
-            parent = ctx.store.collection("Customer").get(str(ref_value(party.get("ParentRef")) or ""))
-            if parent is not None:
-                display_name = str(parent.get("DisplayName") or display_name)
-        bucket = _aging_bucket(parse_date(txn.get("DueDate")), as_of)
-        balance = money(txn.get("Balance"))
-        per_party[display_name][bucket] += balance
-        per_party[display_name]["Total"] += balance
-        if detail:
-            per_txn.append(
-                _data_row(
-                    f"{party_name} {txn.get('DocNumber') or txn.get('Id')}",
-                    [
-                        money(per_party[display_name].get(col, 0.0))
-                        if col == bucket or col == "Total"
-                        else 0.0
-                        for col in _AGING
-                    ],
-                    label_id=str(txn.get("Id")),
-                )
-            )
-    if detail:
-        # rebuild detail rows with per-transaction amounts
-        per_txn = []
-        for txn in eligible:
-            if txn.get("_deleted") or txn.get("_voided") or money(txn.get("Balance")) <= 0:
+    paid = allocated_amounts(ctx.store.collection("Payment" if receivables else "BillPayment"), as_of=as_of)
+    entities = ("Invoice",) if receivables else ("Bill", "VendorCredit")
+    for entity in entities:
+        for txn in ctx.store.collection(entity):
+            if txn.get("_deleted") or txn.get("_voided") or (parse_date(txn.get("TxnDate")) or today) > as_of:
                 continue
-            bucket = _aging_bucket(parse_date(txn.get("DueDate")), as_of)
-            balance = money(txn.get("Balance"))
-            [balance if col in (bucket, "Total") else 0.0 for col in _AGING]
-            party_ref = txn.get(name_field) if isinstance(txn.get(name_field), dict) else {}
-            per_txn.append(
-                {
-                    "ColData": _coldata(
-                        ((str(txn.get("TxnDate") or ""), str(txn.get("Id")))),
-                        (entity, None),
-                        (str(txn.get("DocNumber") or ""), None),
-                        (str(party_ref.get("name") or ""), str(party_ref.get("value") or "") or None),
-                        (str(txn.get("DueDate") or ""), None),
-                        (_fmt(balance), None),
-                    ),
-                    "type": "Data",
-                }
+            party_id = ref_value(txn.get(name_field)) or ""
+            if party_filter and party_id not in party_filter.split(","):
+                continue
+            applied = paid.get((entity, str(txn["Id"])), 0.0)
+            deposit = money(txn.get("Deposit")) if receivables else 0.0
+            balance = money(money(txn.get("TotalAmt")) - applied - deposit)
+            if balance <= 0:
+                continue
+            if entity == "VendorCredit":
+                balance = -balance
+            party = ctx.store.collection(party_entity).get(party_id)
+            display_name = str(
+                (party or {}).get("FullyQualifiedName") or (party or {}).get("DisplayName") or party_id
             )
+            if detail:
+                rows.append(
+                    {
+                        "ColData": _coldata(
+                            (str(txn.get("TxnDate") or ""), str(txn["Id"])),
+                            (entity, None),
+                            (str(txn.get("DocNumber") or ""), None),
+                            (str((txn.get(name_field) or {}).get("name") or display_name), party_id),
+                            (str(txn.get("DueDate") or ""), None),
+                            (_fmt(balance), None),
+                        ),
+                        "type": "Data",
+                    }
+                )
+                continue
+            # Roll jobs up to their parent customer only in the summary.
+            if receivables and party is not None and party.get("ParentRef"):
+                parent = ctx.store.collection("Customer").get(ref_value(party["ParentRef"]))
+                display_name = str((parent or {}).get("DisplayName") or display_name)
+            due = txn.get("TxnDate") if entity == "VendorCredit" else txn.get("DueDate")
+            bucket = _aging_bucket(parse_date(due), as_of)
+            per_party[display_name][bucket] += balance
+            per_party[display_name]["Total"] += balance
+    if detail:
         detail_columns = ["Date", "Type", "Num", "Name", "Due Date", "Amount"]
         return {
             "Header": _header(
@@ -617,7 +573,7 @@ def _aged(ctx: ProviderContext, params: dict[str, str], *, receivables: bool, de
                 "Total",
             ),
             "Columns": _columns("Total", detail_columns[1:]),
-            "Rows": {"Row": per_txn},
+            "Rows": {"Row": rows},
         }
     totals = [0.0] * len(_AGING)
     for party_name in sorted(per_party):

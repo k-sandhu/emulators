@@ -63,6 +63,7 @@ ENTITIES: dict[str, str] = {
     "Term": "term",
     "TimeActivity": "timeactivity",
     "Vendor": "vendor",
+    "VendorCredit": "vendorcredit",
 }
 BY_PATH = {v: k for k, v in ENTITIES.items()}
 BY_LOWER = {k.lower(): k for k in ENTITIES}
@@ -93,6 +94,7 @@ TRANSACTIONS = {
     "Purchase",
     "SalesReceipt",
     "TimeActivity",
+    "VendorCredit",
 }
 VOIDABLE = {"Invoice", "Payment", "SalesReceipt", "BillPayment"}
 # Field whose uniqueness QBO enforces per name-list entity (error 6240).
@@ -135,6 +137,7 @@ REQUIRED: dict[str, list[str]] = {
     "Term": ["Name"],
     "TimeActivity": ["NameOf"],
     "Vendor": ["DisplayName"],
+    "VendorCredit": ["VendorRef", "Line"],
 }
 
 

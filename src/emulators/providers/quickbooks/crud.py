@@ -24,11 +24,12 @@ from emulators.providers.quickbooks.common import (
     not_found,
     public,
     qbo_time,
+    ref,
     ref_value,
     stamp_new,
     touch,
 )
-from emulators.providers.quickbooks.ledger import refresh_computed
+from emulators.providers.quickbooks.ledger import allocated_amounts, refresh_computed, system_account_id
 from emulators.providers.quickbooks.validation import validate_business, validate_shape
 
 REF_TARGETS: dict[str, str] = {
@@ -86,8 +87,8 @@ def _walk_refs(value: Any) -> list[tuple[str, dict[str, Any]]]:
 
 
 def validate_refs(ctx: ProviderContext, entity: str, payload: dict[str, Any]) -> None:
-    for field_name, ref in _walk_refs(payload):
-        value = str(ref.get("value", ""))
+    for field_name, reference in _walk_refs(payload):
+        value = str(reference.get("value", ""))
         if field_name == "CurrencyRef" or (field_name == "TaxCodeRef" and value in {"NON", "TAX"}):
             continue
         target_entity = entity if field_name == "ParentRef" else REF_TARGETS.get(field_name)
@@ -96,13 +97,13 @@ def validate_refs(ctx: ProviderContext, entity: str, payload: dict[str, Any]) ->
         target = collection(ctx, target_entity).get(value)
         if target is None or target.get("_deleted") or target.get("Active") is False:
             not_found(ctx, target_entity)
-        if not ref.get("name") and target is not None:
+        if not reference.get("name") and target is not None:
             if target.get("ParentRef") and target.get("FullyQualifiedName"):
                 name = target["FullyQualifiedName"]
             else:
                 name = target.get("DisplayName") or target.get("Name") or target.get("FullyQualifiedName")
             if name:
-                ref["name"] = str(name)
+                reference["name"] = str(name)
 
 
 def check_required(ctx: ProviderContext, entity: str, payload: dict[str, Any]) -> None:
@@ -243,14 +244,16 @@ def compute_totals(ctx: ProviderContext, entity: str, record: dict[str, Any]) ->
             existing_balance = record.get("Balance")
             if existing_balance is None:
                 record["Balance"] = record["TotalAmt"]
-    elif entity in ("Bill", "Purchase", "Deposit") and isinstance(lines, list):
+    elif entity in ("Bill", "VendorCredit", "Purchase", "Deposit") and isinstance(lines, list):
         total = 0.0
         for idx, line in enumerate(lines, start=1):
             line.setdefault("Id", str(idx))
             line.setdefault("LineNum", idx)
             total = money(total + money(line.get("Amount")))
         record["TotalAmt"] = total
-        if entity == "Bill" and record.get("Balance") is None:
+        if entity == "VendorCredit" and total <= 0:
+            fail(ctx, 400, "Business Validation Error", "Vendor credit total must be positive.", "6000")
+        if entity in ("Bill", "VendorCredit") and record.get("Balance") is None:
             record["Balance"] = total
     elif entity in ("Payment", "BillPayment") and isinstance(lines, list):
         applied = money(sum(money(ln.get("Amount")) for ln in lines))
@@ -323,6 +326,15 @@ def apply_defaults(ctx: ProviderContext, entity: str, record: dict[str, Any]) ->
         record.setdefault("Active", True)
     if entity in TRANSACTIONS or entity == "Attachable":
         record.setdefault("TxnDate", today)
+    if entity == "VendorCredit":
+        record["domain"] = "QBO"
+        record["sparse"] = False
+        if not record.get("APAccountRef"):
+            record["APAccountRef"] = ref(collection(ctx, "Account").get(system_account_id(ctx, "ap")))
+        if not record.get("CurrencyRef"):
+            vendor = collection(ctx, "Vendor").get(ref_value(record.get("VendorRef")))
+            currency = (vendor or {}).get("CurrencyRef") or {"value": ctx.world.org.currency}
+            record["CurrencyRef"] = dict(currency)
     if entity == "Payment":
         record.setdefault("Line", [])
         record.setdefault(
@@ -432,35 +444,16 @@ def apply_defaults(ctx: ProviderContext, entity: str, record: dict[str, Any]) ->
 
 
 def rebuild_linked(ctx: ProviderContext) -> None:
-    invoices = collection(ctx, "Invoice")
-    linked_by_invoice: dict[str, list[dict[str, Any]]] = {}
-    for pay in collection(ctx, "Payment"):
-        if pay.get("_deleted") or pay.get("_voided"):
-            continue
-        for line in pay.get("Line") or []:
-            for linked in line.get("LinkedTxn") or []:
-                if linked.get("TxnType") == "Invoice":
-                    linked_by_invoice.setdefault(str(linked.get("TxnId")), []).append(
-                        {"TxnId": str(pay.get("Id")), "TxnType": "Payment"}
-                    )
-    for inv in invoices:
-        if inv.get("_deleted"):
-            continue
-        inv["LinkedTxn"] = linked_by_invoice.get(str(inv.get("Id")), [])
-    linked_by_bill: dict[str, list[dict[str, Any]]] = {}
-    for bp in collection(ctx, "BillPayment"):
-        if bp.get("_deleted") or bp.get("_voided"):
-            continue
-        for line in bp.get("Line") or []:
-            for linked in line.get("LinkedTxn") or []:
-                if linked.get("TxnType") == "Bill":
-                    linked_by_bill.setdefault(str(linked.get("TxnId")), []).append(
-                        {"TxnId": str(bp.get("Id")), "TxnType": "BillPayment"}
-                    )
-    for bill in collection(ctx, "Bill"):
-        if bill.get("_deleted"):
-            continue
-        bill["LinkedTxn"] = linked_by_bill.get(str(bill.get("Id")), [])
+    """Only live payments establish reverse links, including both sides of a vendor credit."""
+    for payment_kind, targets in (("Payment", ("Invoice",)), ("BillPayment", ("Bill", "VendorCredit"))):
+        by_target: dict[tuple[str, str], list[dict[str, str]]] = {}
+        for payment in collection(ctx, payment_kind):
+            for key in allocated_amounts([payment]):
+                by_target.setdefault(key, []).append({"TxnId": str(payment["Id"]), "TxnType": payment_kind})
+        for kind in targets:
+            for txn in collection(ctx, kind):
+                if not txn.get("_deleted"):
+                    txn["LinkedTxn"] = by_target.get((kind, str(txn["Id"])), [])
 
 
 def refresh_hierarchy(
@@ -480,15 +473,16 @@ def refresh_hierarchy(
     return name, level
 
 
-def after_change(ctx: ProviderContext) -> None:
+def after_change(ctx: ProviderContext, changed: dict[str, Any]) -> None:
+    """Advance related documents' tokens without double-counting the primary write."""
     for entity in ("Account", "Customer", "Class", "Department", "Item"):
         for record in collection(ctx, entity):
             refresh_hierarchy(ctx, entity, record, {str(record["Id"])})
     previous = {
         (entity, r["Id"]): (r.get("Balance"), copy.deepcopy(r.get("LinkedTxn")))
-        for entity in ("Invoice", "Bill", "CreditMemo")
+        for entity in ("Invoice", "Bill", "CreditMemo", "VendorCredit")
         for r in collection(ctx, entity)
-        if not r.get("_deleted")
+        if r is not changed and not r.get("_deleted")
     }
     rebuild_linked(ctx)
     refresh_computed(ctx)
@@ -501,7 +495,7 @@ def after_change(ctx: ProviderContext) -> None:
 
 
 def create_entity(
-    ctx: ProviderContext, entity: str, payload: dict[str, Any]
+    ctx: ProviderContext, entity: str, payload: dict[str, Any], *, include: str | None = None
 ) -> tuple[dict[str, Any], list[Event]]:
     if not isinstance(payload, dict):
         fail(ctx, 400, "Invalid JSON", "Request body must be a JSON object.", "2010")
@@ -513,20 +507,74 @@ def create_entity(
     validate_refs(ctx, entity, record)
     check_unique_name(ctx, entity, record)
     apply_defaults(ctx, entity, record)
-    validate_business(ctx, entity, record)
-    if entity in ("Invoice", "Estimate", "SalesReceipt", "CreditMemo", "Bill") and not record.get(
-        "DocNumber"
-    ):
+    validate_business(ctx, entity, record, include=include)
+    if entity in (
+        "Invoice",
+        "Estimate",
+        "SalesReceipt",
+        "CreditMemo",
+        "Bill",
+        "VendorCredit",
+    ) and not record.get("DocNumber"):
         record["DocNumber"] = _next_doc_number(ctx, entity)
-    if entity in ("Invoice", "CreditMemo", "Bill"):
+    if entity in ("Invoice", "CreditMemo", "Bill", "VendorCredit"):
         record.pop("Balance", None)  # QBO computes Balance on create; ignore client-supplied value
     compute_totals(ctx, entity, record)
     record["Id"] = str(ctx.ids.sequence(entity))
     record["SyncToken"] = "0"
     stamp_new(ctx, record)
     ctx.store.collection(entity).put_as(record["Id"], record)
-    after_change(ctx)
+    after_change(ctx, record)
     return record, [(entity, record["Id"], "Create")]
+
+
+def _financial_line(line: dict[str, Any]) -> tuple[Any, ...]:
+    kind = line.get("DetailType")
+    detail = line.get("DescriptionLineDetail" if kind == "DescriptionOnly" else kind) or {}
+    return (
+        kind,
+        money(line.get("Amount")),
+        ref_value(detail.get("AccountRef")),
+        ref_value(detail.get("ClassRef")),
+        ref_value(detail.get("CustomerRef")),
+        ref_value(detail.get("ItemRef")),
+        ref_value(detail.get("TaxCodeRef")),
+        detail.get("BillableStatus"),
+        detail.get("Qty") or 0,
+        money(detail.get("UnitPrice")),
+        money(detail.get("TaxInclusiveAmt")),
+    )
+
+
+def _financial_values(record: dict[str, Any]) -> tuple[Any, ...]:
+    """SDK saves add reference metadata, empty lists and default rates to unchanged transactions."""
+    tax = record.get("TxnTaxDetail") or {}
+    tax_lines = []
+    for line in tax.get("TaxLine") or []:
+        detail = line.get("TaxLineDetail") or {}
+        tax_lines.append(
+            (
+                money(line.get("Amount")),
+                ref_value(detail.get("TaxRateRef")),
+                detail.get("PercentBased", True),
+                detail.get("TaxPercent") or 0,
+                money(detail.get("NetAmountTaxable")),
+            )
+        )
+    return (
+        record.get("TxnDate"),
+        ref_value(record.get("CustomerRef")),
+        ref_value(record.get("VendorRef")),
+        ref_value(record.get("APAccountRef")),
+        ref_value(record.get("DepartmentRef")),
+        ref_value(record.get("CurrencyRef")),
+        record.get("ExchangeRate") or 1,
+        money(record.get("TotalAmt")),
+        tuple(_financial_line(line) for line in record.get("Line") or []),
+        ref_value(tax.get("TxnTaxCodeRef")),
+        money(tax.get("TotalTax")),
+        tuple(tax_lines),
+    )
 
 
 def update_entity(
@@ -551,7 +599,7 @@ def update_entity(
             assert existing is not None
             record_id = existing.get("Id")
         else:
-            return create_entity(ctx, entity, payload)
+            return create_entity(ctx, entity, payload, include=include)
     existing = get_record(ctx, entity, str(record_id))
     supplied_token = payload.get("SyncToken")
     if supplied_token is None:
@@ -593,7 +641,7 @@ def update_entity(
         apply_defaults(ctx, entity, record)
     check_required(ctx, entity, record)
     check_unique_name(ctx, entity, record, exclude_id=str(record_id))
-    validate_business(ctx, entity, record)
+    validate_business(ctx, entity, record, include=include)
     if "Line" in payload and "TxnTaxDetail" not in payload:
         record.pop("TxnTaxDetail", None)
     if any(k in payload for k in ("Name", "DisplayName", "ParentRef")):
@@ -601,28 +649,22 @@ def update_entity(
     record.pop("_pdf_blob", None)
     compute_totals(ctx, entity, record)
     apply_defaults(ctx, entity, record)
-    if entity in {"CreditMemo", "Invoice"} and has_credit_allocation(ctx, entity, str(record_id)):
-        financial_fields = (
-            "Line",
-            "TxnTaxDetail",
-            "CustomerRef",
-            "TxnDate",
-            "CurrencyRef",
-            "ExchangeRate",
-            "TotalAmt",
+    if (
+        entity in {"CreditMemo", "Invoice", "Bill", "VendorCredit"}
+        and has_credit_allocation(ctx, entity, str(record_id))
+        and _financial_values(record) != _financial_values(existing)
+    ):
+        fail(
+            ctx,
+            400,
+            "Business Validation Error",
+            "A transaction linked to an applied credit cannot be financially changed.",
+            "6000",
         )
-        if any(record.get(field) != existing.get(field) for field in financial_fields):
-            fail(
-                ctx,
-                400,
-                "Business Validation Error",
-                "A transaction linked to an applied credit memo cannot be financially changed.",
-                "6000",
-            )
     touch(ctx, record)
     record["sparse"] = False
     collection(ctx, entity).put_as(str(record_id), record)
-    after_change(ctx)
+    after_change(ctx, record)
     return record, [(entity, str(record_id), "Update")]
 
 
@@ -645,14 +687,16 @@ def delete_entity(
     supplied = payload.get("SyncToken")
     if supplied is None or str(supplied) != str(existing.get("SyncToken", "0")):
         fail(ctx, 400, "Stale Object Error", "Stale Object Error : SyncToken does not match.", "5010")
-    if entity == "CreditMemo" and has_credit_allocation(ctx, entity, str(record_id)):
-        fail(ctx, 400, "Business Validation Error", "An applied credit memo cannot be deleted.", "6000")
+    if entity in ("CreditMemo", "Bill", "VendorCredit") and has_credit_allocation(
+        ctx, entity, str(record_id)
+    ):
+        fail(ctx, 400, "Business Validation Error", "Remove the credit allocation before deleting.", "6000")
     if entity == "Invoice":
         unlink_invoice(ctx, str(record_id))
     existing["_deleted"] = True
     existing["status"] = "Deleted"
     touch(ctx, existing)
-    after_change(ctx)
+    after_change(ctx, existing)
     return existing, [(entity, str(record_id), "Delete")]
 
 
@@ -693,21 +737,19 @@ def void_entity(
     existing["PrivateNote"] = ("Voided " + note).strip()
     existing.pop("_pdf_blob", None)
     touch(ctx, existing)
-    after_change(ctx)
+    after_change(ctx, existing)
     return existing, [(entity, str(record_id), "Void")]
 
 
 def has_credit_allocation(ctx: ProviderContext, entity: str, record_id: str) -> bool:
     """Live payment links must not outlive or misstate the transactions they consume."""
-    for payment in collection(ctx, "Payment"):
-        if payment.get("_deleted") or payment.get("_voided"):
-            continue
-        for line in payment.get("Line") or []:
-            links = line.get("LinkedTxn") or []
-            if not any(link.get("TxnType") == "CreditMemo" for link in links):
-                continue
-            if any(link.get("TxnType") == entity and str(link.get("TxnId")) == record_id for link in links):
-                return True
+    kind, credit = (
+        ("BillPayment", "VendorCredit") if entity in ("Bill", "VendorCredit") else ("Payment", "CreditMemo")
+    )
+    for payment in collection(ctx, kind):
+        applied = allocated_amounts([payment])
+        if (entity, record_id) in applied and any(target == credit for target, _ in applied):
+            return True
     return False
 
 

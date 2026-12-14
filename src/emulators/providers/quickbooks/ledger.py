@@ -7,6 +7,7 @@ the books exactly like QBO.  Internal sign convention is debit-positive.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date
 from typing import Any
 
@@ -18,6 +19,7 @@ ACCOUNT_COLLECTIONS_TXN = (
     "CreditMemo",
     "Payment",
     "Bill",
+    "VendorCredit",
     "BillPayment",
     "Purchase",
     "JournalEntry",
@@ -39,6 +41,23 @@ def parse_date(value: Any) -> date | None:
 
 def _records(ctx: ProviderContext, entity: str) -> list[dict[str, Any]]:
     return [r for r in ctx.store.collection(entity) if not r.get("_deleted")]
+
+
+def allocated_amounts(
+    payments: Iterable[dict[str, Any]], *, as_of: date | None = None
+) -> dict[tuple[str, str], float]:
+    """A credit application consumes both documents, whose numeric IDs can coincide."""
+    amounts: dict[tuple[str, str], float] = {}
+    for payment in payments:
+        if payment.get("_deleted") or payment.get("_voided"):
+            continue
+        if as_of and (parse_date(payment.get("TxnDate")) or date.min) > as_of:
+            continue
+        for line in payment.get("Line") or []:
+            for link in line.get("LinkedTxn") or []:
+                key = (str(link.get("TxnType")), str(link.get("TxnId")))
+                amounts[key] = money(amounts.get(key, 0.0) + money(line.get("Amount")))
+    return amounts
 
 
 def account_by_ref(ctx: ProviderContext, value: Any) -> dict[str, Any] | None:
@@ -159,29 +178,31 @@ def postings(ctx: ProviderContext) -> list[dict[str, Any]]:
                     customer=cust,
                     class_id=ref_value(detail.get("ClassRef")),
                 )
-    for bill in _records(ctx, "Bill"):
-        if bill.get("_voided"):
-            continue
-        vendor = ref_value(bill.get("VendorRef"))
-        ap_acct = ref_value(bill.get("APAccountRef")) or ap
-        add(ap_acct, -money(bill.get("TotalAmt")), bill.get("TxnDate"), bill, "Bill", vendor=vendor)
-        for line in bill.get("Line") or []:
-            detail = line.get("AccountBasedExpenseLineDetail") or {}
-            add(
-                ref_value(detail.get("AccountRef")),
-                money(line.get("Amount")),
-                bill.get("TxnDate"),
-                bill,
-                "Bill",
-                vendor=vendor,
-                class_id=ref_value(detail.get("ClassRef")),
-                customer=ref_value(detail.get("CustomerRef")),
-            )
+    for kind, sign in (("Bill", 1), ("VendorCredit", -1)):
+        for txn in _records(ctx, kind):
+            if txn.get("_voided"):
+                continue
+            vendor = ref_value(txn.get("VendorRef"))
+            ap_acct = ref_value(txn.get("APAccountRef")) or ap
+            add(ap_acct, -sign * money(txn.get("TotalAmt")), txn.get("TxnDate"), txn, kind, vendor=vendor)
+            for line in txn.get("Line") or []:
+                detail = line.get("AccountBasedExpenseLineDetail") or {}
+                add(
+                    ref_value(detail.get("AccountRef")),
+                    sign * money(line.get("Amount")),
+                    txn.get("TxnDate"),
+                    txn,
+                    kind,
+                    vendor=vendor,
+                    class_id=ref_value(detail.get("ClassRef")),
+                    customer=ref_value(detail.get("CustomerRef")),
+                )
     for bp in _records(ctx, "BillPayment"):
         if bp.get("_voided"):
             continue
         vendor = ref_value(bp.get("VendorRef"))
-        add(ap, money(bp.get("TotalAmt")), bp.get("TxnDate"), bp, "BillPayment", vendor=vendor)
+        ap_acct = ref_value(bp.get("APAccountRef")) or ap
+        add(ap_acct, money(bp.get("TotalAmt")), bp.get("TxnDate"), bp, "BillPayment", vendor=vendor)
         credit_acct = None
         if bp.get("CheckPayment"):
             credit_acct = ref_value((bp.get("CheckPayment") or {}).get("BankAccountRef"))
@@ -275,7 +296,7 @@ def display_balance(account: dict[str, Any], debit_balance: float) -> float:
 
 
 def refresh_computed(ctx: ProviderContext) -> None:
-    """Refresh Account/Customer/Vendor/Invoice/Bill computed balance fields in place."""
+    """Refresh account, party and open document balances from live transactions."""
     balances = account_balances(ctx)
     accounts = ctx.store.collection("Account")
     for account in accounts:
@@ -295,18 +316,7 @@ def refresh_computed(ctx: ProviderContext) -> None:
             )
             parent_id = ref_value(parent.get("ParentRef"))
 
-    # Invoice balances from linked payments / credit memos
-    paid_by_invoice: dict[str, float] = {}
-    for pay in _records(ctx, "Payment"):
-        if pay.get("_voided"):
-            continue
-        for line in pay.get("Line") or []:
-            for linked in line.get("LinkedTxn") or []:
-                if linked.get("TxnType") == "Invoice":
-                    tid = str(linked.get("TxnId"))
-                    paid_by_invoice[tid] = money(paid_by_invoice.get(tid, 0.0) + money(line.get("Amount")))
-        if not pay.get("Line") and pay.get("TotalAmt"):
-            pass
+    paid_by_customer = allocated_amounts(ctx.store.collection("Payment"))
     invoices = ctx.store.collection("Invoice")
     for inv in invoices:
         if inv.get("_deleted"):
@@ -314,25 +324,8 @@ def refresh_computed(ctx: ProviderContext) -> None:
         if inv.get("_voided"):
             inv["Balance"] = 0.0
             continue
-        paid = paid_by_invoice.get(str(inv["Id"]), 0.0)
+        paid = paid_by_customer.get(("Invoice", str(inv["Id"])), 0.0)
         inv["Balance"] = money(max(money(inv.get("TotalAmt")) - paid - money(inv.get("Deposit")), 0.0))
-
-    paid_by_bill: dict[str, float] = {}
-    for bp in _records(ctx, "BillPayment"):
-        if bp.get("_voided"):
-            continue
-        for line in bp.get("Line") or []:
-            for linked in line.get("LinkedTxn") or []:
-                if linked.get("TxnType") == "Bill":
-                    tid = str(linked.get("TxnId"))
-                    paid_by_bill[tid] = money(paid_by_bill.get(tid, 0.0) + money(line.get("Amount")))
-    for bill in ctx.store.collection("Bill"):
-        if bill.get("_deleted") or bill.get("_voided"):
-            if bill.get("_voided"):
-                bill["Balance"] = 0.0
-            continue
-        paid = paid_by_bill.get(str(bill["Id"]), 0.0)
-        bill["Balance"] = money(max(money(bill.get("TotalAmt")) - paid, 0.0))
 
     customers = ctx.store.collection("Customer")
     own: dict[str, float] = {}
@@ -346,16 +339,7 @@ def refresh_computed(ctx: ProviderContext) -> None:
     for cm in _records(ctx, "CreditMemo"):
         if cm.get("_voided"):
             continue
-        applied = 0.0
-        for pay in _records(ctx, "Payment"):
-            if pay.get("_voided"):
-                continue
-            for line in pay.get("Line") or []:
-                if any(
-                    link.get("TxnType") == "CreditMemo" and str(link.get("TxnId")) == str(cm["Id"])
-                    for link in line.get("LinkedTxn") or []
-                ):
-                    applied += money(line.get("Amount"))
+        applied = paid_by_customer.get(("CreditMemo", str(cm["Id"])), 0.0)
         cm["Balance"] = money(max(money(cm.get("TotalAmt")) - applied, 0.0))
         cust = ref_value(cm.get("CustomerRef"))
         if cust:
@@ -379,12 +363,17 @@ def refresh_computed(ctx: ProviderContext) -> None:
             parent["BalanceWithJobs"] = money(parent.get("BalanceWithJobs", 0.0) + cust.get("Balance", 0.0))
             parent_id = ref_value(parent.get("ParentRef"))
 
+    paid_by_vendor = allocated_amounts(ctx.store.collection("BillPayment"))
     vendor_open: dict[str, float] = {}
-    for bill in ctx.store.collection("Bill"):
-        if bill.get("_deleted") or bill.get("_voided"):
-            continue
-        vendor = ref_value(bill.get("VendorRef"))
-        if vendor:
-            vendor_open[vendor] = money(vendor_open.get(vendor, 0.0) + money(bill.get("Balance")))
+    for kind, sign in (("Bill", 1), ("VendorCredit", -1)):
+        for txn in _records(ctx, kind):
+            if txn.get("_voided"):
+                txn["Balance"] = 0.0
+                continue
+            applied = paid_by_vendor.get((kind, str(txn["Id"])), 0.0)
+            txn["Balance"] = money(max(money(txn.get("TotalAmt")) - applied, 0.0))
+            vendor = ref_value(txn.get("VendorRef"))
+            if vendor:
+                vendor_open[vendor] = money(vendor_open.get(vendor, 0.0) + sign * txn["Balance"])
     for vendor in ctx.store.collection("Vendor"):
         vendor["Balance"] = money(vendor_open.get(str(vendor["Id"]), 0.0))
