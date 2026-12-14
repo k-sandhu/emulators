@@ -302,6 +302,9 @@ def run_query(ctx: ProviderContext, text: str) -> dict[str, Any]:
         if not key.startswith("_")
     }
     known |= {"id", "synctoken", "metadata", "active", "txnDate".lower(), "docnumber", "privatenote", "line"}
+    if parsed.entity == "VendorCredit":
+        # Supplier credits start empty, but reconciliation clients filter before the first write.
+        known |= {"vendorref", "apaccountref", "departmentref", "currencyref", "totalamt", "balance"}
     for name in [c.field for c in parsed.conditions] + [name for name, _ in parsed.order_by]:
         if name.split(".")[0].lower() not in known:
             fail(

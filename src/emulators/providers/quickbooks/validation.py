@@ -7,7 +7,8 @@ from datetime import date
 from typing import Any
 
 from emulators.core.provider import ProviderContext
-from emulators.providers.quickbooks.common import fail, money, not_found, ref_value
+from emulators.providers.quickbooks.common import fail, money, not_found, ref, ref_value
+from emulators.providers.quickbooks.ledger import account_by_ref, allocated_amounts, system_account_id
 
 OBJECTS = {
     "MetaData",
@@ -75,6 +76,7 @@ NUMBERS = {
     "CurrentBalanceWithSubAccounts",
     "UnappliedAmt",
     "TotalTax",
+    "TaxInclusiveAmt",
     "UnitPrice",
     "Qty",
     "HourlyRate",
@@ -258,7 +260,43 @@ def validate_shape(ctx: ProviderContext, payload: Any, path: str = "", depth: in
             invalid(ctx, field, "Non-finite JSON numbers are not supported.")
 
 
-def validate_business(ctx: ProviderContext, entity: str, record: dict[str, Any]) -> None:
+def _payables_account(ctx: ProviderContext, account_id: str | None) -> dict[str, Any]:
+    account = account_by_ref(ctx, account_id or system_account_id(ctx, "ap"))
+    if not account or account.get("Active") is False or account.get("_deleted"):
+        not_found(ctx, "Account")
+    if account.get("AccountType") != "Accounts Payable":
+        fail(
+            ctx, 400, "Business Validation Error", "APAccountRef must be an Accounts Payable account.", "6000"
+        )
+    return account
+
+
+def _validate_vendor_credit(ctx: ProviderContext, record: dict[str, Any], include: str | None) -> None:
+    _payables_account(ctx, ref_value(record.get("APAccountRef")))
+    for field, limit in (("DocNumber", 21), ("PrivateNote", 4000)):
+        if len(record.get(field) or "") > limit:
+            invalid(ctx, field, f"{field} exceeds its supported length.")
+    number = record.get("DocNumber")
+    if not number or "allowduplicatedocnum" in {part.strip().lower() for part in (include or "").split(",")}:
+        return
+    credits = ctx.store.collection("VendorCredit")
+    existing = credits.get(record.get("Id"))
+    if existing and existing.get("DocNumber") == number:
+        return
+    if any(not other.get("_deleted") and other.get("DocNumber") == number for other in credits):
+        fail(
+            ctx,
+            400,
+            "Duplicate Document Number Error",
+            "The specified number is already in use.",
+            "6140",
+            element="DocNumber",
+        )
+
+
+def validate_business(
+    ctx: ProviderContext, entity: str, record: dict[str, Any], *, include: str | None = None
+) -> None:
     """Validate hierarchy and linked transactions before changing any collection."""
     parent_id = ref_value(record.get("ParentRef"))
     seen = {str(record.get("Id", ""))}
@@ -276,6 +314,7 @@ def validate_business(ctx: ProviderContext, entity: str, record: dict[str, Any])
         "SalesReceipt": {"SalesItemLineDetail", "SubTotalLineDetail", "DescriptionOnly"},
         "CreditMemo": {"SalesItemLineDetail", "SubTotalLineDetail", "DescriptionOnly"},
         "Bill": {"AccountBasedExpenseLineDetail"},
+        "VendorCredit": {"AccountBasedExpenseLineDetail"},
         "Purchase": {"AccountBasedExpenseLineDetail"},
         "JournalEntry": {"JournalEntryLineDetail"},
         "Deposit": {"DepositLineDetail"},
@@ -285,6 +324,15 @@ def validate_business(ctx: ProviderContext, entity: str, record: dict[str, Any])
             detail_type = line.get("DetailType")
             if detail_type not in line_types[entity]:
                 invalid(ctx, "Line.DetailType", "Unsupported line detail type.")
+            if entity == "VendorCredit" and line.get("Amount") is None:
+                fail(
+                    ctx,
+                    400,
+                    "Required param missing",
+                    "Line Amount is required.",
+                    "2020",
+                    element="Line.Amount",
+                )
             if detail_type in (
                 "AccountBasedExpenseLineDetail",
                 "JournalEntryLineDetail",
@@ -295,6 +343,8 @@ def validate_business(ctx: ProviderContext, entity: str, record: dict[str, Any])
                 "PostingType"
             ):
                 fail(ctx, 400, "Required param missing", "PostingType is required.", "2020")
+    if entity == "VendorCredit":
+        _validate_vendor_credit(ctx, record, include)
     if entity == "Account" and record.get("AccountType") not in {
         "Bank",
         "Accounts Receivable",
@@ -317,8 +367,12 @@ def validate_business(ctx: ProviderContext, entity: str, record: dict[str, Any])
         field = "EmployeeRef" if record.get("NameOf") == "Employee" else "VendorRef"
         if not ref_value(record.get(field)):
             fail(ctx, 400, "Required param missing", f"{field} is required.", "2020", element=field)
-    if entity not in ("Payment", "BillPayment"):
-        return
+    if entity in ("Payment", "BillPayment"):
+        _validate_payment(ctx, entity, record)
+
+
+def _validate_payment(ctx: ProviderContext, entity: str, record: dict[str, Any]) -> None:
+    """Validate cash and credit applications against the books before replacing a payment."""
     if entity == "BillPayment":
         field = "CheckPayment" if record.get("PayType") == "Check" else "CreditCardPayment"
         ref_field = "BankAccountRef" if field == "CheckPayment" else "CCAccountRef"
@@ -326,110 +380,106 @@ def validate_business(ctx: ProviderContext, entity: str, record: dict[str, Any])
             fail(ctx, 400, "Required param missing", f"{field}.{ref_field} is required.", "2020")
     total = money(record.get("TotalAmt"))
     lines = record.get("Line") or []
-    credit_links = [
-        link for line in lines for link in line.get("LinkedTxn") or [] if link.get("TxnType") == "CreditMemo"
-    ]
-    if entity == "Payment" and credit_links:
-        links = lines[0].get("LinkedTxn") or [] if len(lines) == 1 else []
-        if (
-            total != 0
-            or len(links) != 2
-            or {link.get("TxnType") for link in links} != {"Invoice", "CreditMemo"}
-        ):
+    target_kind, credit_kind, party = (
+        ("Invoice", "CreditMemo", "CustomerRef")
+        if entity == "Payment"
+        else ("Bill", "VendorCredit", "VendorRef")
+    )
+    kinds = [link.get("TxnType") for line in lines for link in line.get("LinkedTxn") or []]
+    credit_allocation = credit_kind in kinds
+    if credit_allocation:
+        # Bill payments can carry separate, equal positive bill and credit lines.
+        paired = len(lines) == 1 and len(kinds) == 2
+        split = (
+            entity == "BillPayment"
+            and len(lines) == 2
+            and all(len(line.get("LinkedTxn") or []) == 1 for line in lines)
+        )
+        if total != 0 or not (paired or split) or set(kinds) != {target_kind, credit_kind}:
             fail(
                 ctx,
                 400,
                 "Business Validation Error",
-                "Credit allocation requires one zero-cash payment line linking one invoice and one credit memo.",
+                f"A zero-cash allocation must link exactly one {target_kind} and one {credit_kind}.",
                 "6000",
             )
         amount = money(lines[0].get("Amount"))
-        if amount <= 0:
-            fail(ctx, 400, "Business Validation Error", "Credit allocation must be positive.", "6000")
-        for link in links:
-            kind = link["TxnType"]
-            target = ctx.store.collection(kind).get(link.get("TxnId"))
-            if not target or target.get("_deleted") or target.get("_voided"):
-                not_found(ctx, kind)
-            if ref_value(target.get("CustomerRef")) != ref_value(record.get("CustomerRef")):
+        if amount <= 0 or any(money(line.get("Amount")) != amount for line in lines):
+            fail(ctx, 400, "Business Validation Error", "Credit amounts must be positive and equal.", "6000")
+    else:
+        if total < 0 or sum(money(line.get("Amount")) for line in lines) > total + 0.005:
+            fail(
+                ctx,
+                400,
+                "Business Validation Error",
+                "Applied amounts cannot exceed the payment total.",
+                "6000",
+            )
+        for line in lines:
+            if money(line.get("Amount")) < 0:
+                fail(
+                    ctx, 400, "Business Validation Error", "Payment line amounts cannot be negative.", "6000"
+                )
+            if len(line.get("LinkedTxn") or []) > 1:
                 fail(
                     ctx,
                     400,
                     "Business Validation Error",
-                    "Linked transaction belongs to another party.",
+                    f"Use one {target_kind} per cash payment line.",
                     "6000",
                 )
-            prior = 0.0
-            for existing in ctx.store.collection("Payment"):
-                if (
-                    existing.get("Id") != record.get("Id")
-                    or existing.get("_deleted")
-                    or existing.get("_voided")
-                ):
-                    continue
-                for line in existing.get("Line") or []:
-                    if any(
-                        x.get("TxnType") == kind and x.get("TxnId") == link.get("TxnId")
-                        for x in line.get("LinkedTxn") or []
-                    ):
-                        prior += money(line.get("Amount"))
-            if amount > money(target.get("Balance")) + prior + 0.005:
+        if any(kind != target_kind for kind in kinds):
+            fail(ctx, 400, "Business Validation Error", "Unsupported linked transaction type.", "6000")
+
+    # An edit may reuse this payment's own share of a balance, never another payment's.
+    old = ctx.store.collection(entity).get(record.get("Id"))
+    previous = allocated_amounts([old]) if old else {}
+    ap_account = ref_value(record.get("APAccountRef"))
+    currency = ref_value(record.get("CurrencyRef"))
+    for key, amount in allocated_amounts([record]).items():
+        kind, identifier = key
+        target = ctx.store.collection(kind).get(identifier)
+        if not target or target.get("_deleted") or target.get("_voided"):
+            not_found(ctx, kind)
+        if ref_value(target.get(party)) != ref_value(record.get(party)):
+            fail(
+                ctx, 400, "Business Validation Error", "Linked transaction belongs to another party.", "6000"
+            )
+        if entity == "BillPayment":
+            target_ap = ref_value(target.get("APAccountRef")) or system_account_id(ctx, "ap")
+            ap_account = ap_account or target_ap
+            if ap_account != target_ap:
                 fail(
                     ctx,
                     400,
                     "Business Validation Error",
-                    "Allocation exceeds the outstanding balance.",
+                    "The payment and all linked transactions must use the same A/P account.",
                     "6000",
                 )
-        return
-    if total < 0 or sum(money(line.get("Amount")) for line in lines) > total + 0.005:
-        fail(
-            ctx, 400, "Business Validation Error", "Applied amounts cannot exceed the payment total.", "6000"
-        )
-    target_entity, party = ("Invoice", "CustomerRef") if entity == "Payment" else ("Bill", "VendorRef")
-    invoice_allocations: dict[str, float] = {}
-    for line in lines:
-        if money(line.get("Amount")) < 0:
-            fail(ctx, 400, "Business Validation Error", "Payment line amounts cannot be negative.", "6000")
-        links = line.get("LinkedTxn") or []
-        if entity == "Payment" and len(links) > 1:
-            fail(ctx, 400, "Business Validation Error", "Use one invoice per cash payment line.", "6000")
-        for linked in links:
-            if linked.get("TxnType") != target_entity:
-                fail(ctx, 400, "Business Validation Error", "Unsupported linked transaction type.", "6000")
-            target = ctx.store.collection(target_entity).get(linked.get("TxnId"))
-            if not target or target.get("_deleted") or target.get("_voided"):
-                not_found(ctx, target_entity)
-            if ref_value(target.get(party)) != ref_value(record.get(party)):
+        if entity == "BillPayment" and credit_allocation:
+            if record["TxnDate"] < target["TxnDate"]:
                 fail(
                     ctx,
                     400,
                     "Business Validation Error",
-                    "Linked transaction belongs to another party.",
+                    "A credit allocation cannot predate the bill or vendor credit.",
                     "6000",
                 )
-            if entity == "Payment":
-                identifier = str(target["Id"])
-                invoice_allocations[identifier] = money(
-                    invoice_allocations.get(identifier, 0) + money(line.get("Amount"))
-                )
-    if entity == "Payment":
-        previous: dict[str, float] = {}
-        old = ctx.store.collection("Payment").get(record.get("Id")) if record.get("Id") else None
-        if old and not old.get("_deleted") and not old.get("_voided"):
-            for line in old.get("Line") or []:
-                for link in line.get("LinkedTxn") or []:
-                    if link.get("TxnType") == "Invoice":
-                        identifier = str(link.get("TxnId"))
-                        previous[identifier] = money(previous.get(identifier, 0) + money(line.get("Amount")))
-        for identifier, amount in invoice_allocations.items():
-            invoice = ctx.store.collection("Invoice").get(identifier)
-            assert invoice is not None
-            if amount > money(money(invoice.get("Balance")) + previous.get(identifier, 0)) + 0.005:
+            target_currency = ref_value(target.get("CurrencyRef")) or ctx.world.org.currency
+            currency = currency or target_currency
+            if currency != target_currency:
                 fail(
                     ctx,
                     400,
                     "Business Validation Error",
-                    "Allocation exceeds the outstanding balance.",
+                    "The bill, vendor credit and payment must use the same currency.",
                     "6000",
                 )
+        available = money(money(target.get("Balance")) + previous.get(key, 0.0))
+        if amount > available:
+            fail(ctx, 400, "Business Validation Error", "Allocation exceeds the outstanding balance.", "6000")
+    if entity == "BillPayment":
+        # Persist the inferred account so the ledger relieves the same liability as the linked bills.
+        account = _payables_account(ctx, ap_account)
+        if not record.get("APAccountRef"):
+            record["APAccountRef"] = ref(account)

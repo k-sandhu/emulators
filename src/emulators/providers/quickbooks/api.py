@@ -210,6 +210,7 @@ def register_api(app: FastAPI, ctx: ProviderContext) -> None:
         assert isinstance(items, list)
         if len(items) > 30:
             fail(ctx, 400, "Batch Items Limit Exceeded", "A batch may contain at most 30 items.", "6140")
+        include = request.query_params.get("include")
         responses: list[dict[str, Any]] = []
         all_events: list[crud.Event] = []
         for item in items:
@@ -234,7 +235,7 @@ def register_api(app: FastAPI, ctx: ProviderContext) -> None:
                     if not isinstance(body_payload, dict):
                         fail(ctx, 400, "Invalid JSON", "Entity payload must be an object.", "2010")
                     if operation == "create":
-                        record, events = crud.create_entity(ctx, entity_name, body_payload)
+                        record, events = crud.create_entity(ctx, entity_name, body_payload, include=include)
                     elif operation == "delete":
                         record, events = crud.delete_entity(ctx, entity_name, body_payload)
                     elif operation == "void":
@@ -242,7 +243,7 @@ def register_api(app: FastAPI, ctx: ProviderContext) -> None:
                     elif operation == "update":
                         if not body_payload.get("Id"):
                             fail(ctx, 400, "Required param missing", "Id is required for update.", "2020")
-                        record, events = crud.update_entity(ctx, entity_name, body_payload)
+                        record, events = crud.update_entity(ctx, entity_name, body_payload, include=include)
                     else:
                         fail(ctx, 400, "Invalid operation", "Unsupported batch operation.", "6000")
                     all_events.extend(events)
@@ -420,7 +421,7 @@ def register_api(app: FastAPI, ctx: ProviderContext) -> None:
         if payload.get("Id") or operation in ("delete", "void"):
             record, events = crud.update_entity(ctx, entity, payload, operation=operation, include=include)
         else:
-            record, events = crud.create_entity(ctx, entity, payload)
+            record, events = crud.create_entity(ctx, entity, payload, include=include)
         await emit_webhooks(ctx, events)
         if record.get("_deleted"):
             body = {

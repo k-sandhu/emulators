@@ -4,7 +4,7 @@ High-fidelity emulation of the QuickBooks Online Accounting API (`/v3`), Intuit'
 OAuth 2.0 / OpenID Connect endpoints, signed webhooks and PDF generation, seeded
 from the shared Halcyon Advisory Group world. Balances and reports are computed
 from a double-entry ledger over the stored transactions, so invoices, payments,
-bills, journals, voids and deletes all move the books.
+bills, vendor credits, journals, voids and deletes all move the books.
 
 Provider name `quickbooks`, default port **44111**.
 
@@ -105,8 +105,11 @@ All under `https://sandbox-quickbooks.api.intuit.com/v3/company/9341569385067351
 | --- | --- | --- |
 | GET | `/companyinfo/{realmId}` | CompanyInfo incl. `NameValue` (NeoEnabled, IndustryType, CompanyType, SubscriptionStatus, OfferingSku "QuickBooks Online Advanced") |
 | GET / POST | `/preferences` | Preferences singleton (class/department tracking on, account numbers on) |
-| POST | `/{entity}` | Create (no `Id`), full update (`Id` + `SyncToken`), or sparse update (`"sparse": true`). `?operation=delete`, `?operation=void`, and SDK-style `?operation=update&include=void` supported. Entities: account, customer, vendor, employee, item, class, department, term, paymentmethod, taxagency, taxcode, taxrate, invoice, payment, salesreceipt, estimate, creditmemo, bill, billpayment, purchase, journalentry, deposit, timeactivity, attachable |
+| POST | `/{entity}` | Create (no `Id`), full update (`Id` + `SyncToken`), or sparse update (`"sparse": true`). `?operation=delete`, `?operation=void`, and SDK-style `?operation=update&include=void` supported. Entities include account, customer, vendor, employee, item, class, department, term, paymentmethod, taxagency, taxcode, taxrate, invoice, payment, salesreceipt, estimate, creditmemo, bill, vendorcredit, billpayment, purchase, journalentry, deposit, timeactivity, attachable |
 | GET | `/{entity}/{id}` | Read one. `?include=invoiceLink` adds `InvoiceLink` on invoices |
+| POST | `/vendorcredit` | Create or update an account-based [VendorCredit](#vendorcredit). Delete with `?operation=delete` and the current `Id` and `SyncToken` |
+| GET | `/vendorcredit/{id}` | Read the credit, its unused `Balance` and linked bill payments |
+| POST | `/billpayment` | Pay bills in cash or apply one vendor credit to one bill with `TotalAmt` set to zero |
 | POST | `/invoice/{id}/send?sendTo=` | Sets `EmailStatus: EmailSent`, `DeliveryInfo` (also estimate/salesreceipt/creditmemo) |
 | GET | `/invoice/{id}/pdf`, `/estimate/{id}/pdf`, `/salesreceipt/{id}/pdf`, `/creditmemo/{id}/pdf` | Real PDF bytes, lazily rendered and cached |
 | GET / POST | `/query` | QBO SQL below. POST body is the raw query (`application/text`), GET uses `?query=` |
@@ -123,8 +126,12 @@ amounts and sales quantities, sets `PrivateNote: "Voided …"` and removes the l
 postings. Creating a Payment/BillPayment updates the linked Invoice/Bill
 `Balance` and `LinkedTxn`; reversing the payment reopens its target and clears the link.
 Deleting/voiding a paid invoice releases the payment as unapplied customer credit.
-Payments require TotalAmt, enforce linked-party consistency, and cannot apply more
-than their total. Unapplied payments reduce customer balances. Customer/account
+Cash allocations cannot exceed the payment total or the linked document's balance.
+Every `BillPayment` must use one active Accounts Payable account for all linked
+documents. If you omit `APAccountRef`, the emulator uses the linked bill's account
+or the system A/P account when there is no linked bill. An account mismatch
+returns fault `6000` before any balances change.
+Unapplied payments reduce customer balances. Customer/account
 balances roll up through nested ancestors; renamed parents update descendant names.
 Invoices derive default due dates from TxnDate and terms (including due on receipt).
 Replacing lines recalculates tax; sales lines without `ItemRef` are documentation
@@ -162,21 +169,106 @@ filters and reconstruct balances at `report_date` from dated payment allocations
 Output is the real QBO structure
 (`Header`/`Columns`/`Rows` with `Section`/`Data` rows, `Summary` totals and
 `group` markers such as `Income`, `NetIncome`). P&L income ties exactly to
-invoice subtotals (linked receipts under Cash), expenses to bills/purchases/
-journals; the Balance Sheet balances because opening Retained Earnings is the
-plug that balances the world's opening trial balance; AR/AP tie to open
-invoice/bill balances.
+invoice subtotals less credit memos (linked receipts under Cash). Accrual expenses
+include bills, purchases and journals less vendor credits. Opening Retained Earnings
+balances the world's opening trial balance. AP reflects open bills less unused vendor credits.
 Cash P&L retimes linked invoice/bill allocations to payment dates, prorating tax
 and preserving income/expense accounts. Net Operating Income excludes other expenses;
 Net Income includes them. Invalid dates, reversed periods and spans over 100 years fail.
+
+## VendorCredit
+
+Create a [vendor credit](https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/VendorCredit)
+by posting the following JSON to `/vendorcredit`. The example uses the seeded
+Brightline Office Supply vendor and Office Supplies & Software expense account.
+
+```json
+{
+  "VendorRef": {"value": "1"},
+  "DocNumber": "VC-51",
+  "TxnDate": "2026-10-13",
+  "PrivateNote": "Supplies returned",
+  "DepartmentRef": {"value": "1"},
+  "Line": [{
+    "Amount": 30,
+    "DetailType": "AccountBasedExpenseLineDetail",
+    "AccountBasedExpenseLineDetail": {
+      "AccountRef": {"value": "27"},
+      "ClassRef": {"value": "4"},
+      "BillableStatus": "NotBillable",
+      "TaxCodeRef": {"value": "NON"}
+    }
+  }]
+}
+```
+
+Supply an active `VendorRef` and at least one line with `Amount` and `AccountRef`.
+Lines also accept `CustomerRef`. The emulator defaults `APAccountRef` to Accounts
+Payable (ID `11`), `CurrencyRef` to the vendor or company currency, and `TxnDate`
+to the current date. It generates a missing document number on create. A duplicate
+`DocNumber` returns fault `6140` unless the request includes `allowduplicatedocnum`
+in the comma-separated `include` parameter. This also applies to batch writes.
+The positive line total determines `TotalAmt` and the initial `Balance`.
+Updates and deletes require the latest `SyncToken` or return `5010`. Sparse updates
+preserve omitted fields and replace `Line` when supplied.
+
+Use `SELECT * FROM VendorCredit WHERE VendorRef = '1' AND Balance > 0 ORDERBY TxnDate`
+to find unused credits. Counts, paging, batch writes and queries, CDC (including
+deleted entries), and signed `VendorCredit` Create, Update and Delete events use
+the same conventions as bills. Request JSON with `Accept: application/json`.
+Reads and writes default to XML.
+
+Each credit debits AP and credits its line accounts on `TxnDate`. The entries
+appear in `GeneralLedger` and `TrialBalance`, lower AP on `BalanceSheet` and
+reduce the corresponding expenses in accrual `ProfitAndLoss`. Edits replace
+the postings and deletion removes them. The vendor balance and `AgedPayables`
+subtract unused credit. `AgedPayableDetail` shows it as a negative amount.
+Credits age from `TxnDate` and the report counts only allocations through `report_date`.
+
+### Apply a vendor credit to a bill
+
+Post a [BillPayment](https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/billpayment)
+to `/billpayment`. Replace the sample transaction IDs with an open bill and the
+credit returned above. Both documents must share the vendor, AP account and currency.
+The emulator rejects an allocation with fault `6000` if its `TxnDate` precedes
+either document's `TxnDate`. This keeps historical aging aligned with the ledger.
+
+```json
+{
+  "VendorRef": {"value": "1"},
+  "TotalAmt": 0,
+  "PayType": "Check",
+  "CheckPayment": {"BankAccountRef": {"value": "1"}},
+  "Line": [
+    {"Amount": 20, "LinkedTxn": [{"TxnType": "Bill", "TxnId": "153"}]},
+    {"Amount": 20, "LinkedTxn": [{"TxnType": "VendorCredit", "TxnId": "1"}]}
+  ]
+}
+```
+
+The two positive line amounts must match. The emulator also accepts one positive
+line with both [transaction links](https://static.developer.intuit.com/output_html/qbo/docs/workflows/manage-linked-transactions.html).
+The application reduces both balances by 20, leaving 10 available on the credit.
+It changes neither cash nor net AP. Use a separate cash payment for the rest of the
+bill. Only that payment affects cash-basis expenses.
+
+Both documents gain a `LinkedTxn` entry and a new `SyncToken`. An allocation can
+use at most each document's remaining balance. Updating a payment releases its
+own allocation for reuse. Delete or void the payment to restore that share.
+Remove all credit allocations before changing financial fields or deleting either
+document. You can still edit `PrivateNote` on either document. Fetch the latest
+version after allocation before calling `save()` with `python-quickbooks`.
 
 ## Seeded data
 
 Counts: Account 42, Customer 54 (24 clients + 30 engagement jobs), Vendor 14,
 Employee 47 (45 active, 2 departed), Item 10, Class 9, Department 4, Term 7,
 PaymentMethod 5, TaxCode/TaxRate 5 each, TaxAgency 2, Invoice 115, Payment 95,
-Bill 152, BillPayment 148, Estimate 17, CreditMemo 2, JournalEntry 24,
+Bill 152, BillPayment 148, VendorCredit 0, Estimate 17, CreditMemo 2, JournalEntry 24,
 Purchase 24, TimeActivity 544.
+
+The shared world has no vendor credits. Creating them through the API keeps the
+seeded bill, vendor and AP totals intact after reset.
 
 Examples a test writer can hard-code (stable across runs):
 
@@ -232,7 +324,8 @@ batches. There is no URL validation handshake. Retries preserve the signed body.
   error bodies are JSON only, and the XML shape is a faithful field-for-field
   projection rather than Intuit's exact per-entity XSD ordering.
 - Cash-basis P&L supports linked Invoice/Payment and Bill/BillPayment allocations
-  plus immediate sales receipts/purchases and the zero-cash credit allocation below. Other credit applications, unapplied cash income,
+  plus immediate sales receipts/purchases. Zero-cash credit applications have no
+  cash-basis effect. Other credit applications, unapplied cash income,
   cash-basis balance sheets and tax-specific reporting adjustments are not complete.
 - BalanceSheet/TrialBalance dimension filters, historical edit/deletion reconstruction,
   and credit-memo aging are not complete. NoReportData is not inferred for every report.
@@ -243,15 +336,24 @@ batches. There is no URL validation handshake. Retries preserve the signed body.
   quantity tracking and multi-currency revaluation are not emulated.
 - Attachables store metadata only; file bytes from `/upload` are not retained.
 - Transaction line support is sales-item/subtotal/description lines for sales,
-  account-based expense lines for bills/purchases, journal lines and deposit lines.
+  account-based expense lines for bills, purchases and vendor credits, journal lines and deposit lines.
   Group, discount, inventory and item-based expense lines are rejected. Inclusive
   tax and jurisdiction-specific tax-service creation are not complete.
 - Query property validation detects unknown fields but does not exhaustively model
   every entity's filterable/sortable annotations. Query text is bounded to 64 KiB.
 - CDC rejects unsupported/unknown entity names, future dates and missing entity lists.
   It does not model Intuit's 1000-object response cap or every entity-specific exclusion.
-- Payment links currently support Invoice targets and BillPayment links support Bill
-  targets; CreditMemo/VendorCredit/JournalEntry applications are not implemented.
+- Credit applications support one Invoice and CreditMemo per zero-cash Payment
+  or one Bill and VendorCredit per zero-cash BillPayment. Mixed cash and credit,
+  multi-document credit allocations in a single payment, direct links written
+  on VendorCredit, refunds and JournalEntry applications are unsupported.
+  Vendor credit tax codes are retained without computing additional purchase tax.
+- The emulator accepts both transaction links on a single `BillPayment` line as
+  a convenience. Use separate bill and credit lines, as in the example above,
+  for clients that also run against Intuit.
+- The emulator generates a `VendorCredit.DocNumber` when you omit it, following
+  its bill numbering convention. Supply a number explicitly if your client
+  depends on receiving one from Intuit.
 - OAuth refresh rotation follows the original emulator brief's predecessor/successor
   model, bounded to 24 hours, rather than reproducing Intuit's exact daily token reuse.
 - Webhook retries use the shared dispatcher's three attempts with short test-friendly
@@ -279,12 +381,11 @@ Regression tests cover malformed bodies and nested fields across every entity, m
 atomicity, payment reversals, auth isolation, query ordering/escaping, default XML,
 webhook filtering, reports and SDK flows.
 
-Latest provider validation: 129 QuickBooks provider tests and 7 QuickBooks SDK tests
-passed using `uv run --frozen pytest`; Ruff lint and formatting checks passed on
-the QuickBooks paths. The integration coordinator runs the complete repository suite.
+The latest `uv run --frozen pytest` run passed 148 QuickBooks provider tests and
+10 QuickBooks SDK tests. Ruff lint and formatting checks passed on the QuickBooks
+paths. The integration coordinator runs the complete repository suite.
 
-
-## Zero-cash credit application
+## Zero-cash customer credit application
 
 A `Payment` with `TotalAmt: 0` can allocate one positive `Line.Amount` to exactly one
 `Invoice` and one `CreditMemo` in `Line.LinkedTxn`. Both documents must belong to the same

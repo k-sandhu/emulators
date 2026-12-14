@@ -15,13 +15,23 @@ from intuitlib.enums import Scopes
 from quickbooks import exceptions
 from quickbooks.batch import batch_create
 from quickbooks.client import QuickBooks
+from quickbooks.objects.account import Account
 from quickbooks.objects.base import LinkedTxn, Ref
+from quickbooks.objects.bill import Bill
+from quickbooks.objects.billpayment import BillPayment, BillPaymentLine, CheckPayment
 from quickbooks.objects.company_info import CompanyInfo
 from quickbooks.objects.customer import Customer
-from quickbooks.objects.detailline import SalesItemLine, SalesItemLineDetail
+from quickbooks.objects.detailline import (
+    AccountBasedExpenseLine,
+    AccountBasedExpenseLineDetail,
+    SalesItemLine,
+    SalesItemLineDetail,
+)
 from quickbooks.objects.invoice import Invoice
 from quickbooks.objects.item import Item
 from quickbooks.objects.payment import Payment, PaymentLine
+from quickbooks.objects.vendor import Vendor
+from quickbooks.objects.vendorcredit import VendorCredit
 
 from emulators.core.hub import EmulatorHub
 
@@ -146,6 +156,77 @@ def test_invoice_lifecycle_create_pay_pdf(qb: QuickBooks) -> None:
     reopened = Invoice.get(saved_invoice.Id, qb=qb)
     assert float(reopened.Balance) == 750
     assert not reopened.LinkedTxn
+
+
+def create_vendor_credit(qb: QuickBooks, vendor: Ref) -> VendorCredit:
+    line = AccountBasedExpenseLine()
+    line.AccountBasedExpenseLineDetail = AccountBasedExpenseLineDetail()
+    line.AccountBasedExpenseLineDetail.AccountRef = Account.get(30, qb=qb).to_ref()
+    line.Amount = 35
+    credit = VendorCredit()
+    credit.VendorRef = vendor
+    credit.Line = [line]
+    return credit.save(qb=qb)
+
+
+def apply_vendor_credit(qb: QuickBooks, bill: Bill, credit: VendorCredit) -> BillPayment:
+    payment = BillPayment()
+    payment.VendorRef = bill.VendorRef
+    payment.TxnDate = max(bill.TxnDate, credit.TxnDate)
+    payment.PayType = "Check"
+    payment.CheckPayment = CheckPayment()
+    payment.CheckPayment.BankAccountRef = Account.get(1, qb=qb).to_ref()
+    payment.TotalAmt = 0
+    for document in (bill, credit):
+        applied = BillPaymentLine()
+        applied.Amount = credit.TotalAmt
+        applied.LinkedTxn = [document.to_linked_txn()]
+        payment.Line.append(applied)
+    return payment.save(qb=qb)
+
+
+def test_sdk_vendor_credit_and_bill_payment(qb: QuickBooks) -> None:
+    saved = create_vendor_credit(qb, Vendor.get(1, qb=qb).to_ref())
+    assert saved.TotalAmt == 35 and saved.APAccountRef.value == "11"
+    fetched = VendorCredit.get(saved.Id, qb=qb)
+    assert fetched.Line[0].AccountBasedExpenseLineDetail.AccountRef.value == "30"
+    fetched.PrivateNote = "Return processed"
+    updated = fetched.save(qb=qb)
+    assert updated.SyncToken != saved.SyncToken
+    assert VendorCredit.filter(DocNumber=updated.DocNumber, qb=qb)[0].PrivateNote == "Return processed"
+
+    bill = Bill()
+    bill.VendorRef = saved.VendorRef
+    bill.Line = saved.Line
+    billed = bill.save(qb=qb)
+    allocated = apply_vendor_credit(qb, billed, updated)
+    assert Bill.get(billed.Id, qb=qb).Balance == VendorCredit.get(saved.Id, qb=qb).Balance == 0
+    allocated.delete(qb=qb)
+    reopened = VendorCredit.get(saved.Id, qb=qb)
+    assert reopened.Balance == 35
+    reopened.delete(qb=qb)
+    with pytest.raises(exceptions.ObjectNotFoundException):
+        VendorCredit.get(saved.Id, qb=qb)
+
+
+@pytest.mark.parametrize("model", [Bill, VendorCredit])
+def test_sdk_save_note_after_credit_allocation(qb: QuickBooks, model: type[Bill | VendorCredit]) -> None:
+    # A seeded bill and a newly created credit both lack defaults added by the SDK on save.
+    bill = Bill.where("Balance > 35", max_results=1, qb=qb)[0]
+    credit = create_vendor_credit(qb, bill.VendorRef)
+    apply_vendor_credit(qb, bill, credit)
+    linked = model.get(bill.Id if model is Bill else credit.Id, qb=qb)
+    linked.PrivateNote = "Matched against return"
+    updated = linked.save(qb=qb)
+    assert updated.SyncToken != linked.SyncToken
+    fetched = model.get(linked.Id, qb=qb)
+    assert fetched.PrivateNote == "Matched against return"
+    assert fetched.Balance == linked.Balance and fetched.TotalAmt == linked.TotalAmt
+    fetched.Line[0].Amount += 1
+    with pytest.raises(exceptions.QuickbooksException) as error:
+        fetched.save(qb=qb)
+    assert error.value.error_code == 6000
+    assert model.get(linked.Id, qb=qb).SyncToken == updated.SyncToken
 
 
 def test_sdk_query_escaping_and_numeric_order(qb: QuickBooks) -> None:
