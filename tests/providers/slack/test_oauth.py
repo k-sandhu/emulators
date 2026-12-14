@@ -1,13 +1,16 @@
-"""OAuth v2 install flow, token rotation and Sign in with Slack (OpenID Connect)."""
+"""OAuth v2 install and user flows, token rotation, and Sign in with Slack."""
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
+from html import unescape
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import jwt
+import pytest
 
 from emulators.core.hub import EmulatorHub
 
@@ -16,6 +19,11 @@ if TYPE_CHECKING:
 
 SLACK = "https://slack.com"
 REDIRECT = "https://consumer.example/slack/callback"
+USER_AUTHORIZE = "/oauth/v2_user/authorize"
+USER_ACCESS = "/api/oauth.v2.user.access"
+# RFC 7636 Appendix B test vector
+PKCE_VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+PKCE_CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 
 
 def creds(slack: Slack) -> tuple[str, str]:
@@ -24,13 +32,17 @@ def creds(slack: Slack) -> tuple[str, str]:
 
 
 async def authorize(
-    slack: Slack, hint: str | None = "maya.chen@halcyonadvisory.example", **params: Any
+    slack: Slack,
+    hint: str | None = "maya.chen@halcyonadvisory.example",
+    *,
+    path: str = "/oauth/v2/authorize",
+    **params: Any,
 ) -> httpx.Response:
     client_id, _ = creds(slack)
     query: dict[str, Any] = {"client_id": client_id, "redirect_uri": REDIRECT, "state": "xyz", **params}
     if hint:
         query["login_hint"] = hint
-    return await slack.client.get(f"{SLACK}/oauth/v2/authorize", params=query)
+    return await slack.client.get(f"{SLACK}{path}", params=query)
 
 
 def code_of(response: httpx.Response) -> str:
@@ -260,6 +272,217 @@ async def test_refresh_requires_rotation_to_be_enabled(slack: Slack) -> None:
         },
     )
     assert r.json()["error"] == "invalid_refresh_token"
+
+
+# -- OAuth v2 user tokens -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("prefix", ["", "/slack"])
+async def test_user_authorize_account_picker(slack: Slack, prefix: str) -> None:
+    client_id, _ = creds(slack)
+    base = "http://localhost:44080" if prefix else SLACK
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=slack.hub.gateway), base_url=base
+    ) as client:
+        response = await client.get(
+            prefix + USER_AUTHORIZE,
+            params={
+                "client_id": client_id,
+                "redirect_uri": REDIRECT,
+                "state": "xyz",
+                "team": slack.ctx.world.org.slack_team_id,
+                "scope": "channels:read,search:read",
+                "code_challenge": PKCE_CHALLENGE,
+                "code_challenge_method": "S256",
+            },
+        )
+        assert response.status_code == 200 and "text/html" in response.headers["content-type"]
+        assert "Maya Chen" in response.text and "paul.henderson" not in response.text
+        assert "user: channels:read" in response.text
+        links = re.findall(r'href="([^"]+)"', response.text)
+        assert len(links) == 45
+        assert all(urlsplit(link).path == prefix + USER_AUTHORIZE for link in links)
+        maya = next(unescape(link) for link in links if "login_hint=maya.chen%" in link)
+        query = parse_qs(urlsplit(maya).query)
+        assert query["scope"] == ["channels:read,search:read"]
+        assert query["code_challenge"] == [PKCE_CHALLENGE] and query["code_challenge_method"] == ["S256"]
+        assert code_of(await client.get(maya))
+
+
+@pytest.mark.parametrize("hint", ["deny", "access_denied"])
+async def test_user_authorize_denial_preserves_state(slack: Slack, hint: str) -> None:
+    response = await authorize(slack, hint, path=USER_AUTHORIZE, scope="chat:write")
+    assert response.status_code == 302
+    location = urlsplit(response.headers["location"])
+    assert location._replace(query="").geturl() == REDIRECT
+    assert parse_qs(location.query) == {"error": ["access_denied"], "state": ["xyz"]}
+
+
+async def test_user_pkce_exchange_and_web_api(slack: Slack, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A configured client secret must not be required for a verified public exchange.
+    monkeypatch.setattr(slack.ctx.tokens, "lenient_clients", False)
+    client_id, _ = creds(slack)
+    code = code_of(
+        await authorize(
+            slack,
+            path=USER_AUTHORIZE,
+            scope="channels:read chat:write,search:read",
+            code_challenge=PKCE_CHALLENGE,
+            code_challenge_method="S256",
+        )
+    )
+    response = await slack.client.post(
+        f"{SLACK}{USER_ACCESS}",
+        data={"client_id": client_id, "code": code, "code_verifier": PKCE_VERIFIER, "redirect_uri": REDIRECT},
+    )
+    body = response.json()
+    assert response.status_code == 200 and body["ok"] is True
+    token = body["access_token"]
+    uid = slack.uid("p018")
+    scope = "channels:read,chat:write,search:read"
+    assert token.startswith("xoxp-")
+    assert body == {
+        "ok": True,
+        "app_id": slack.ctx.store.collection("app_config").get("app")["app_id"],
+        "token_type": "user",
+        "access_token": token,
+        "scope": scope,
+        "authed_user": {"id": uid, "scope": scope, "token_type": "user", "access_token": token},
+        "team": {"id": slack.ctx.world.org.slack_team_id, "name": "Halcyon Advisory Group"},
+        "enterprise": None,
+        "is_enterprise_install": False,
+    }
+    auth = await slack.ok("auth.test", token)
+    assert auth["user_id"] == uid and auth["team_id"] == body["team"]["id"]
+    headers = {"Authorization": f"Bearer {token}"}
+    channels = await slack.client.get(f"{SLACK}/api/conversations.list", headers=headers)
+    assert channels.status_code == 200 and channels.json()["ok"] is True
+    general = slack.channel_id("general")
+    assert general in {channel["id"] for channel in channels.json()["channels"]}
+    text = "OAuth user token integration check"
+    posted = await slack.ok("chat.postMessage", token, channel=general, text=text)
+    assert posted["message"]["user"] == uid
+    found = await slack.client.get(f"{SLACK}/api/search.messages", params={"query": text}, headers=headers)
+    assert found.status_code == 200 and found.json()["ok"] is True
+    assert posted["ts"] in {match["ts"] for match in found.json()["messages"]["matches"]}
+    assert await slack.err("users.list", token) == "missing_scope"
+
+
+async def test_user_codes_are_bound_to_their_endpoint(slack: Slack) -> None:
+    client_id, secret = creds(slack)
+    for authorize_path, token_path, scope in (
+        (USER_AUTHORIZE, USER_ACCESS, "channels:read"),
+        ("/oauth/v2/authorize", "/api/oauth.v2.access", "chat:write"),
+        ("/openid/connect/authorize", "/api/openid.connect.token", "openid"),
+    ):
+        code = code_of(await authorize(slack, path=authorize_path, scope=scope))
+        forms = {"code": code, "redirect_uri": REDIRECT}
+        for wrong_path in {USER_ACCESS, "/api/oauth.v2.access", "/api/openid.connect.token"} - {token_path}:
+            wrong = await slack.client.post(f"{SLACK}{wrong_path}", auth=(client_id, secret), data=forms)
+            assert wrong.status_code == 200 and wrong.json() == {"ok": False, "error": "invalid_code"}
+        exchanged = await slack.client.post(f"{SLACK}{token_path}", auth=(client_id, secret), data=forms)
+        assert exchanged.json()["ok"] is True
+
+
+async def test_user_pkce_exchange_rejects_bad_credentials_binding_and_replay(
+    slack: Slack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client_id, secret = creds(slack)
+    other_id = "another.example"
+    monkeypatch.setattr(slack.ctx.tokens, "lenient_clients", False)
+    slack.ctx.tokens.register_client(other_id)
+    code = code_of(
+        await authorize(
+            slack,
+            path=USER_AUTHORIZE,
+            scope="chat:write",
+            code_challenge=PKCE_CHALLENGE,
+            code_challenge_method="S256",
+        )
+    )
+    form = {
+        "client_id": client_id,
+        "code": code,
+        "code_verifier": PKCE_VERIFIER,
+        "redirect_uri": REDIRECT,
+        "grant_type": "authorization_code",
+    }
+    for overrides, error in (
+        ({"client_id": other_id}, "invalid_client_id"),
+        ({"redirect_uri": ""}, "bad_redirect_uri"),
+        ({"redirect_uri": "https://another.example/callback"}, "bad_redirect_uri"),
+        ({"code_verifier": ""}, "invalid_code_verifier"),
+        ({"code_verifier": "incorrect"}, "invalid_code_verifier"),
+        ({"client_secret": "incorrect"}, "bad_client_secret"),
+    ):
+        rejected = await slack.client.post(f"{SLACK}{USER_ACCESS}", data={**form, **overrides})
+        assert rejected.json() == {"ok": False, "error": error}
+    exchanged = await slack.client.get(f"{SLACK}{USER_ACCESS}", params={**form, "client_secret": secret})
+    assert exchanged.status_code == 200 and exchanged.json()["ok"] is True
+    replayed = await slack.client.post(f"{SLACK}{USER_ACCESS}", data=form)
+    assert replayed.json() == {"ok": False, "error": "invalid_code"}
+
+
+async def test_user_exchange_without_pkce_requires_secret(slack: Slack) -> None:
+    client_id, secret = creds(slack)
+    code = code_of(await authorize(slack, path=USER_AUTHORIZE, scope="channels:read"))
+    form = {"client_id": client_id, "code": code, "redirect_uri": REDIRECT}
+    missing = await slack.client.post(f"{SLACK}{USER_ACCESS}", data=form)
+    assert missing.json() == {"ok": False, "error": "bad_client_secret"}
+    valid = await slack.client.post(f"{SLACK}{USER_ACCESS}", data={**form, "client_secret": secret})
+    assert valid.json()["ok"] is True
+
+
+async def test_user_refresh_rotates_and_preserves_public_client_access(
+    slack: Slack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client_id, secret = creds(slack)
+    configured = await slack.client.post(
+        f"{SLACK}/_emulator/actions/configure_app", json={"token_rotation": True}
+    )
+    assert configured.json()["token_rotation"] is True
+    monkeypatch.setattr(slack.ctx.tokens, "lenient_clients", False)
+    code = code_of(
+        await authorize(
+            slack,
+            path=USER_AUTHORIZE,
+            scope="channels:read",
+            code_challenge=PKCE_CHALLENGE,
+            code_challenge_method="S256",
+        )
+    )
+    response = await slack.client.post(
+        f"{SLACK}{USER_ACCESS}",
+        data={"client_id": client_id, "code": code, "code_verifier": PKCE_VERIFIER, "redirect_uri": REDIRECT},
+    )
+    issued = response.json()
+    assert issued["ok"] is True and issued["expires_in"] == 43200
+    assert issued["access_token"].startswith("xoxe.xoxp-1-")
+    assert issued["refresh_token"].startswith("xoxe-1-")
+    assert issued["authed_user"]["refresh_token"] == issued["refresh_token"]
+    assert issued["authed_user"]["expires_in"] == issued["expires_in"]
+    form = {"client_id": client_id, "grant_type": "refresh_token", "refresh_token": issued["refresh_token"]}
+    wrong = await slack.client.post(f"{SLACK}/api/oauth.v2.access", auth=(client_id, secret), data=form)
+    assert wrong.json() == {"ok": False, "error": "invalid_refresh_token"}
+    bot = await exchange(slack, code_of(await authorize(slack, scope="chat:write")))
+    wrong = await slack.client.post(
+        f"{SLACK}{USER_ACCESS}", data={**form, "refresh_token": bot["refresh_token"]}
+    )
+    assert wrong.json() == {"ok": False, "error": "invalid_refresh_token"}
+    refreshed = (await slack.client.post(f"{SLACK}{USER_ACCESS}", data=form)).json()
+    assert refreshed["ok"] is True and refreshed["token_type"] == "user"
+    assert refreshed["access_token"].startswith("xoxe.xoxp-1-")
+    assert refreshed["access_token"] != issued["access_token"]
+    assert refreshed["refresh_token"] != issued["refresh_token"]
+    for field in ("scope", "team", "app_id", "expires_in"):
+        assert refreshed[field] == issued[field]
+    assert (await slack.ok("auth.test", refreshed["access_token"]))["user_id"] == slack.uid("p018")
+    replayed = await slack.client.post(f"{SLACK}{USER_ACCESS}", data=form)
+    assert replayed.json() == {"ok": False, "error": "invalid_refresh_token"}
+    again = await slack.client.post(
+        f"{SLACK}{USER_ACCESS}", data={**form, "refresh_token": refreshed["refresh_token"]}
+    )
+    assert again.json()["ok"] is True
 
 
 # -- Sign in with Slack --------------------------------------------------------------------------

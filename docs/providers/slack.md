@@ -10,7 +10,7 @@ URLs a test configures.
 
 | Host | What it serves |
 | --- | --- |
-| `slack.com`, `api.slack.com` | `/api/<method>` (Web API), `/oauth/v2/authorize`, `/openid/connect/authorize`, `/.well-known/openid-configuration`, `/openid/connect/keys` |
+| `slack.com`, `api.slack.com` | `/api/<method>` (Web API), `/oauth/v2/authorize`, `/oauth/v2_user/authorize`, `/openid/connect/authorize`, `/.well-known/openid-configuration`, `/openid/connect/keys` |
 | `halcyonadvisory.slack.com` (`*.slack.com`) | workspace pages: `/` sign-in stub, `/archives/<C>/p<ts>` permalinks, `/files/<U>/<F>/<name>` |
 | `files.slack.com` | `/files-pri/<T>-<F>/<name>` (+ `/download/<name>`), `/files-tmb/...`, `/upload/v1/<token>` |
 | `hooks.slack.com` | incoming webhooks `/services/T/B/<secret>`; `response_url`s `/commands/...` and `/actions/...` |
@@ -94,6 +94,31 @@ Token rotation: `POST /_emulator/actions/configure_app {"token_rotation": true}`
 are bound to their issuing client; a rejected cross-client exchange does not consume the token.
 Expired tokens answer `token_expired` (advance the clock with `POST /_emulator/clock`).
 
+### OAuth v2 user flow
+
+`GET /oauth/v2_user/authorize` takes `client_id`, `redirect_uri`, `state`, optional `team`,
+and a comma- or space-separated `scope` list of user permissions. When `login_hint` is omitted,
+the page lists active Halcyon members. Selecting a member or supplying their `login_hint` redirects
+back to the callback with `code` and `state`. A hint of `deny` or `access_denied` returns
+`error=access_denied` with the original `state`.
+
+Exchange the code at `POST /api/oauth.v2.user.access` (or `GET` with query parameters).
+Send `client_id`, `code`, and the original `redirect_uri`. For a public client, supply
+`code_challenge` and `code_challenge_method=S256` at authorization and send `code_verifier`
+at exchange. Clients can send `client_secret` through Basic auth or a form field. Codes are
+single-use and bound to the client, redirect URI, and issuing flow.
+
+The response has `token_type: "user"`, `access_token`, `scope`, `app_id`, `team`, and
+`authed_user` with the selected member's ID and token fields. Send the access token as
+`Authorization: Bearer <token>` to Web API methods. For example, request `channels:read` for
+`conversations.list`, `search:read` for `search.messages`, or `chat:write` for
+`chat.postMessage`; normal channel visibility and membership apply.
+
+With token rotation enabled, the exchange returns `refresh_token` and `expires_in: 43200`
+both at the top level and in `authed_user`. Send `grant_type=refresh_token`, the current
+`refresh_token`, and the issuing client's credentials to the same endpoint for a new token pair.
+Public clients send only `client_id` to identify themselves during refresh.
+
 ### Sign in with Slack (OpenID Connect)
 
 `/openid/connect/authorize` (same `login_hint` rules, `nonce` echoed), `openid.connect.token`
@@ -133,6 +158,7 @@ Scopes are what the emulator enforces (any listed alternative suffices); *U* mea
 | `api.test` | none; echoes `args`, `error=` forces an error |
 | `auth.test`, `auth.revoke` (`test=true`), `auth.teams.list` | any token |
 | `oauth.v2.access`, `openid.connect.token` | client credentials |
+| `oauth.v2.user.access` | client credentials or S256 PKCE; user-only token exchange and refresh |
 | `openid.connect.userInfo` | U, `openid` (+`email`,`profile`) |
 | `conversations.list` | per type: `channels:read` `groups:read` `mpim:read` `im:read`; `types` filtered by granted scopes; `exclude_archived` applied after slicing the virtual page; `limit` (100/1000) |
 | `conversations.info` | read scope of the type; `include_num_members` |
@@ -328,6 +354,7 @@ binding/PKCE, webhook overrides and retry behavior. Source references:
 [thread lifecycle](https://docs.slack.dev/messaging/retrieving-messages/),
 [email lookup](https://docs.slack.dev/reference/methods/users.lookupByEmail/),
 [OAuth](https://docs.slack.dev/reference/methods/oauth.v2.access/),
+[user OAuth](https://docs.slack.dev/reference/methods/oauth.v2.user.access/),
 [file completion](https://docs.slack.dev/reference/methods/files.completeUploadExternal/),
 [legacy upload shapes](https://docs.slack.dev/reference/methods/files.upload/),
 [incoming webhooks](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/),
