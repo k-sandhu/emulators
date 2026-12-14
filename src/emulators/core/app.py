@@ -38,7 +38,6 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from emulators.core.errors import EmulatorError
 from emulators.core.middleware import EmulatorMiddleware, FaultRule
 from emulators.core.provider import ProviderContext, remember_request
-from emulators.core.usage import Usage
 
 
 def _render_error(exc: EmulatorError) -> Response:
@@ -99,7 +98,6 @@ def build_provider_app(ctx: ProviderContext) -> Any:
         remember_request(ctx, request)
         return await call_next(request)
 
-    ctx.usage = Usage.configured(ctx)
     app.include_router(admin_router(ctx))
     provider.build(app, ctx)
     app.add_middleware(

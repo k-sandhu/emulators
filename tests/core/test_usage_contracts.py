@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from emulators.core.hub import EmulatorHub
+from emulators.mcp.registry import discover_mcp_specs
 from emulators.testing.helpers import bearer
 
 # Successful response anchors. An array or XML document is checked separately.
@@ -148,4 +149,29 @@ async def test_provider_plan_boundary(name: str, providers: EmulatorHub) -> None
         restored = await client.request(method, base + "/" + path, headers=headers, **options)
         assert restored.status_code == 200
         assert (await client.post(base + "/_emulator/reset")).status_code == 200
+        assert ctx.usage and not ctx.usage.windows
+
+
+@pytest.mark.parametrize("name", sorted(k for k, s in discover_mcp_specs().items() if s.matches_official))
+async def test_mcp_rejects_invalid_identity_before_provider_dispatch(
+    name: str, providers: EmulatorHub
+) -> None:
+    ctx = providers.context(name)
+    url = f"https://mcp.{name}.emulators.local/mcp"
+    rpc = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    issued = ctx.tokens.issue_access(client_id="integration", user_id="p018", ttl=timedelta(seconds=2))
+    headers = bearer(issued.token)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=providers.gateway)) as client:
+        accepted = await client.post(url, headers=headers, json=rpc)
+        assert accepted.status_code == 200 and accepted.json()["result"]["tools"]
+        conflict = await client.post(url, headers={**headers, "X-Emulator-User": "p035"}, json=rpc)
+        assert conflict.status_code == 403
+        revoked = ctx.tokens.issue_access(client_id="integration", user_id="p018")
+        ctx.tokens.revoke(revoked.token)
+        providers.clock.advance(timedelta(seconds=2))
+        for auth in [headers, bearer(revoked.token), bearer("invalid")]:
+            rejected = await client.post(url, headers=auth, json=rpc)
+            assert rejected.status_code == 401
+            assert "invalid_token" in rejected.headers["WWW-Authenticate"]
+            assert "result" not in rejected.json()
         assert ctx.usage and not ctx.usage.windows

@@ -268,3 +268,17 @@ async def test_quota_and_entitlement_denials_do_not_execute_writes() -> None:
             await client.get("/api/conversations.history", headers=auth, params={"channel": channel})
         ).json()["messages"]
         assert [r["text"] for r in messages if r.get("text", "").startswith("Test plan ")] == ["Test plan 0"]
+
+
+def test_usage_settings_are_validated_before_deferred_routes_and_apps_are_shared() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    with pytest.raises(ValueError, match="Unknown USAGE_PLAN"):
+        EmulatorHub(providers=["gitlab"], settings={"gitlab": {"USAGE_PLAN": "missing"}})
+    hub = EmulatorHub(providers=["gitlab", "benchling", "github"])
+    assert len(hub.context("gitlab").store["users"]) == 45
+    hub.reset()
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        apps = list(pool.map(lambda _: hub.apps["github"], range(3)))
+    assert all(app is apps[0] and app.state.ctx is hub.context("github") for app in apps)
+    assert set(hub.apps) == set(hub.contexts)

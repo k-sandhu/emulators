@@ -132,6 +132,8 @@ class Provider:
     hosts: tuple[str, ...] = ()
     #: Dedicated port when running one listener per provider.
     default_port: int = 0
+    # Only route-only builders may opt in. Some providers install journals or webhook dispatchers.
+    defer_routes: bool = False
     description: str = ""
     #: Shown by ``/_emulator/info`` and ``emulators info``: well-known test credentials.
     credentials: dict[str, Any] = {}

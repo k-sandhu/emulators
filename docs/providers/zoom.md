@@ -253,7 +253,7 @@ Also: `PUT /meetings/{id}/status {"action":"end"}` ends a live meeting through t
 * Users created through `POST /v2/users` exist in the Zoom directory only; they cannot hold delegated tokens because the
   world has no matching person.
 * `GET /meetings/{id}` accepts meeting ids only (UUID lookups belong to past meetings and recordings).
-* Rate limiting is only simulated through fault injection (`POST /_emulator/faults {"status":429}`), not enforced.
+* [Light request profiles](../howto/rate-limits.md) cover GET requests for individual users. Other endpoints support fault injection.
 * Webhook retry delays are shortened for tests; production uses 5, 20 and 60 minutes. Sync/manual mode retries
   immediately. URL validation is run when configuring a subscription, without periodic revalidation.
 * Revocation pairs access/refresh tokens conservatively; full app deauthorization and cross-refresh-family revocation

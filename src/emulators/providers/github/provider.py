@@ -15,6 +15,7 @@ from emulators.providers.github import common as c
 
 class GitHub(Provider):
     name = "github"
+    defer_routes = True
     title = "GitHub REST API"
     default_port = 44157
     hosts = ("api.github.com", "github.com", "uploads.github.com")

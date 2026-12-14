@@ -249,6 +249,7 @@ def _normalize_days(raw_days: Any, raw_notes: Any, ctx: ProviderContext) -> list
 
 class Benchling(Provider):
     name = "benchling"
+    defer_routes = True
     title = "Benchling LIMS"
     default_port = 44152
     hosts = ("api.benchling.com", "halcyonadvisory.benchling.com", "*.benchling.com")
