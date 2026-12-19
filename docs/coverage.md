@@ -3,9 +3,9 @@
 Complete catalog of every emulated enterprise API, protocol server, and native Model Context Protocol
 (MCP `2025-03-26`) server included in this repository.
 
-- **Emulated systems:** 55 providers (all seeded deterministically from one shared synthetic organization)
-- **Native MCP servers:** 55 servers exposing **782 tools** over Streamable HTTP, SSE (`https://mcp.<provider>.emulators.local/mcp`), and stdio
-- **Official MCP parity:** 23 `official-matched` / `official-local-mirror`, 32 `custom-full`
+- **Emulated systems:** 68 providers (all seeded deterministically from one shared synthetic organization)
+- **Native MCP servers:** 68 servers exposing **897 tools** over Streamable HTTP, SSE (`https://mcp.<provider>.emulators.local/mcp`), and stdio
+- **Official MCP parity:** 23 `official-matched` / `official-local-mirror`, 45 `custom-full`
 - **Pinned upstream Node MCP sidecars:** `notion`, `xero`, `twilio` (see [docs/providers/mcp.md](providers/mcp.md))
 
 Run `uv run emulators list` or `uv run emulators mcp --list` to inspect the live catalog from the CLI,
@@ -18,6 +18,8 @@ you need.
 |---|---|
 | `workspace` | `microsoft`, `google`, `box`, `dropbox` |
 | `storage` | `filesystem`, `sftp`, `s3`, `box`, `dropbox` |
+| `desktop` | `drake`, `cch`, `lis`, `bloomberg` |
+| `portfolio` | `questrade`, `alpaca`, `alphavantage`, `bloomberg`, `yahoofinance`, `eodhd`, `nasdaq`, `macrodata`, `marketfiles`, `cryptomarkets`, `predictionmarkets` |
 | `crm` | `salesforce`, `hubspot`, `zendesk` |
 | `finance` | `stripe`, `quickbooks`, `xero`, `square`, `plaid`, `wise`, `moderntreasury`, `alpaca`, `alphavantage`, `questrade`, `root` |
 | `messaging` | `slack`, `twilio`, `meta`, `zoom`, `webex` |
@@ -31,7 +33,9 @@ you need.
 | `devtools` | `github`, `gitlab`, `bitbucket`, `linear`, `pagerduty`, `atlassian`, `slack` |
 | `support` | `zendesk`, `servicenow`, `intercom`, `pagerduty`, `slack`, `twilio` |
 | `design` | `figma`, `notion`, `box`, `google` |
-| `legal_edu_hr` | `clio`, `canvas`, `checkr`, `amadeus` |
+| `hr` | `bamboohr`, `greenhouse`, `gusto`, `checkr` |
+| `recruiting` | `greenhouse`, `checkr`, `bamboohr` |
+| `legal_edu_hr` | `clio`, `canvas`, `checkr`, `bamboohr`, `greenhouse`, `gusto`, `amadeus` |
 | `operations` | `lis`, `benchling`, `shipbob`, `cin7`, `onfleet`, `samsara`, `project44`, `filesystem`, `sftp`, `s3` |
 
 ## Emulated Systems by Domain
@@ -97,8 +101,27 @@ Card processing, accounting ledgers, open banking, brokerage/trading, FX transfe
 | `wise` — Wise Platform | 44143 | `api.wise.com`, `api.wise-sandbox.com`, `api.transferwise.com` (+1) | `mcp.wise.emulators.local` | `custom-full` (9) | [wise.md](providers/wise.md) |
 | `moderntreasury` — Modern Treasury | 44146 | `app.moderntreasury.com` | `mcp.moderntreasury.emulators.local` | `custom-full` (9) | [moderntreasury.md](providers/moderntreasury.md) |
 | `alpaca` — Alpaca Paper Trading and Market Data | 44141 | `paper-api.alpaca.markets`, `data.alpaca.markets`, `app.alpaca.markets` (+1) | `mcp.alpaca.emulators.local` | `official-matched` (11) | [alpaca.md](providers/alpaca.md) |
-| `questrade` — Questrade | 44145 | `login.questrade.com`, `practicelogin.questrade.com`, `api01.iq.questrade.com` (+3) | `mcp.questrade.emulators.local` | `custom-full` (8) | [questrade.md](providers/questrade.md) |
+| `questrade` — Questrade | 44145 | `login.questrade.com`, `practicelogin.questrade.com`, `api01.iq.questrade.com` (+3) | `mcp.questrade.emulators.local` | `custom-full` (10) | [questrade.md](providers/questrade.md) |
 | `alphavantage` — Alpha Vantage | 44144 | `www.alphavantage.co`, `alphavantage.co` | `mcp.alphavantage.emulators.local` | `official-matched` (11) | [alphavantage.md](providers/alphavantage.md) |
+
+### Desktop workflows and portfolio data
+
+Use the [desktop launcher and RDP guide](howto/desktop.md) for the tax workstations,
+market terminal and 5250/3270 screens backed by the existing LIS. See the
+[portfolio collector map](howto/portfolio.md) for the HTTP request sequence.
+
+| Provider | Port | Hosts | Remote MCP Host | MCP Parity (Tools) | Reference |
+|---|---:|---|---|---|---|
+| `drake` — Drake Tax (Individual 1040) | 44170 | `drake.emulators.local` | `mcp.drake.emulators.local` | `custom-full` (11) | [drake.md](providers/drake.md) |
+| `cch` — CCH Axcess Tax | 44171 | `cch.emulators.local` | `mcp.cch.emulators.local` | `custom-full` (12) | [cch.md](providers/cch.md) |
+| `bloomberg` — Bloomberg Terminal | 44172 | `bloomberg.emulators.local` | `mcp.bloomberg.emulators.local` | `custom-full` (10) | [bloomberg.md](providers/bloomberg.md) |
+| `yahoofinance` — Yahoo Finance | 44173 | `query1.finance.yahoo.com`, `query2.finance.yahoo.com` | `mcp.yahoofinance.emulators.local` | `custom-full` (5) | [yahoofinance.md](providers/yahoofinance.md) |
+| `nasdaq` — Nasdaq | 44174 | `api.nasdaq.com`, `www.nasdaqtrader.com` | `mcp.nasdaq.emulators.local` | `custom-full` (7) | [nasdaq.md](providers/nasdaq.md) |
+| `macrodata` — Macro Data (Bank of Canada & FRED) | 44175 | `www.bankofcanada.ca`, `fred.stlouisfed.org` | `mcp.macrodata.emulators.local` | `custom-full` (5) | [macrodata.md](providers/macrodata.md) |
+| `marketfiles` — Market Reference Files | 44176 | `www.cboe.com`, `cdn.finra.org`, `www.ishares.com`, `apewisdom.io` | `mcp.marketfiles.emulators.local` | `custom-full` (5) | [marketfiles.md](providers/marketfiles.md) |
+| `cryptomarkets` — Crypto Markets (Binance Spot & Deribit Options) | 44177 | `api.binance.com`, `data-api.binance.vision`, `www.deribit.com` | `mcp.cryptomarkets.emulators.local` | `custom-full` (7) | [cryptomarkets.md](providers/cryptomarkets.md) |
+| `predictionmarkets` — Prediction Markets | 44178 | `gamma-api.polymarket.com`, `external-api.kalshi.com` | `mcp.predictionmarkets.emulators.local` | `custom-full` (5) | [predictionmarkets.md](providers/predictionmarkets.md) |
+| `eodhd` — EODHD | 44179 | `eodhd.com` | `mcp.eodhd.emulators.local` | `custom-full` (6) | [eodhd.md](providers/eodhd.md) |
 
 ### Healthcare, Clinical LIS & Life Sciences
 
@@ -136,16 +159,26 @@ Virtual POSIX filesystem with WebDAV + mount table, real SSH-2.0/SFTP v3 TCP ser
 | `sftp` — SFTP Server & SFTPGo API | 44151 | `sftp.halcyonadvisory.example`, `api.sftp.halcyonadvisory.example` | `mcp.sftp.emulators.local` | `custom-full` (10) | [sftp.md](providers/sftp.md) |
 | `s3` — Amazon S3 / MinIO Object Storage | 44156 | `s3.amazonaws.com`, `*.s3.amazonaws.com`, `s3.us-east-1.amazonaws.com` (+2) | `mcp.s3.emulators.local` | `official-matched` (11) | [s3.md](providers/s3.md) |
 
-### Legal, Insurance, Education & Compliance
+### HR, Recruiting & Payroll
 
-Legal practice management, insurance policy/claims, LMS courses, and background screening.
+Core HRIS directories, org charts, PTO/time-off, ATS recruiting pipelines, job boards, payroll runs, benefits, and background screening.
+
+| Provider | Port | Vendor Hosts | Remote MCP Host | MCP Parity (Tools) | Reference |
+|---|---:|---|---|---|---|
+| `bamboohr` — BambooHR | 44167 | `api.bamboohr.com`, `halcyonadvisory.bamboohr.com`, `*.bamboohr.com` | `mcp.bamboohr.emulators.local` | `custom-full` (12) | [bamboohr.md](providers/bamboohr.md) |
+| `greenhouse` — Greenhouse Recruiting (Harvest API v1) | 44168 | `harvest.greenhouse.io`, `boards-api.greenhouse.io`, `app.greenhouse.io` | `mcp.greenhouse.emulators.local` | `custom-full` (15) | [greenhouse.md](providers/greenhouse.md) |
+| `gusto` — Gusto Payroll & HR API v1 | 44169 | `api.gusto.com`, `api.gusto-demo.com` | `mcp.gusto.emulators.local` | `custom-full` (13) | [gusto.md](providers/gusto.md) |
+| `checkr` — Checkr | 44134 | `api.checkr.com`, `api.checkr-staging.com` | `mcp.checkr.emulators.local` | `custom-full` (8) | [checkr.md](providers/checkr.md) |
+
+### Legal, Insurance & Education
+
+Legal practice management, insurance policy/claims, and LMS courses.
 
 | Provider | Port | Vendor Hosts | Remote MCP Host | MCP Parity (Tools) | Reference |
 |---|---:|---|---|---|---|
 | `clio` — Clio Manage | 44136 | `app.clio.com`, `ca.app.clio.com`, `eu.app.clio.com` (+1) | `mcp.clio.emulators.local` | `custom-full` (8) | [clio.md](providers/clio.md) |
 | `root` — Root Platform | 44133 | `sandbox.uk.rootplatform.com`, `api.uk.rootplatform.com`, `sandbox.rootplatform.com` (+1) | `mcp.root.emulators.local` | `custom-full` (10) | [root.md](providers/root.md) |
 | `canvas` — Canvas LMS | 44135 | `*.instructure.com` | `mcp.canvas.emulators.local` | `custom-full` (8) | [canvas.md](providers/canvas.md) |
-| `checkr` — Checkr | 44134 | `api.checkr.com`, `api.checkr-staging.com` | `mcp.checkr.emulators.local` | `custom-full` (8) | [checkr.md](providers/checkr.md) |
 
 ## Related Guides
 

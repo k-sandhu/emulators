@@ -134,6 +134,44 @@ Each delivery carries:
 - `X-LIS-Signature`: `t=<unix_ts>,v1=<hmac_sha256_hex>` where the digest is computed as
   `HMAC-SHA256(secret, f"{unix_ts}.{raw_body}")`
 
+## Green-screen terminal UI (`GET /ui`)
+
+A self-contained, offline HTML workstation ([terminal.html](../../src/emulators/providers/lis/terminal.html))
+is served at `GET /ui` (works in host-routed, dedicated-port, and `/lis/ui` gateway-prefix modes).
+It calls existing relative `./v1/...` endpoints with an in-memory `X-API-Key` header (never persisted
+to `localStorage`/`sessionStorage`).
+
+- **Modes**: Select via `?mode=5250` (default, IBM i AS/400 style) or `?mode=3270` (z/OS TSO/ISPF
+  style), or switch live with the header toggle, `MODE 3270` / `MODE 5250` command, `F6` (5250), or
+  `PF9` (3270). The two modes use visibly distinct palettes, command-line placement (bottom `===>`
+  on 5250 vs top `Command ===>` on 3270), row option codes (`5/2/3/4` vs `S/R/C/V`), and function-key
+  bars (`F1`–`F12` vs double-bordered `PF1`–`PF12` plus `ENTER`/`CLEAR`/`PA1`/`PA2`).
+- **Workflows**: Sign On (validated against `./v1/orders` with `X-API-Key`, e.g. `lis_test_local`),
+  cursor-paged Worklist (`limit`/`cursor`, status/priority/MRN filters), Lookup Accession (`ACC-...`,
+  `ord-...`, or `spec-...`), Order Detail (with patient, specimen, and chain-of-custody log), Results
+  viewing & entry (`POST ./v1/orders/{id}/results` with LOINC datalist from `./v1/catalog/tests`),
+  Specimen Receive (`POST ./v1/specimens/{id}/receive`), Verify Order (`POST ./v1/orders/{id}/verify`),
+  and Sign Off.
+- **Keyboard & accessibility**: Real `F1`–`F12`, `PageUp`/`PageDown`, `Escape`, and `Enter` bindings
+  paired with clickable buttons, strict `Content-Security-Policy` (`default-src 'none'; connect-src 'self'`),
+  safe DOM creation (no `innerHTML`), skip link, ARIA live status/alert bar, explicit text badges
+  alongside color flags, `:focus-visible` outlines, and `prefers-reduced-motion` support.
+
+| Key | 5250 (`?mode=5250`) | 3270 (`?mode=3270`) |
+|---|---|---|
+| F1 / PF1 | Help | Help |
+| F2 / PF2 | Worklist | Lookup Accession |
+| F3 / PF3 | Exit / Sign Off | End |
+| F4 / PF4 | Lookup Accession | Results |
+| F5 / PF5 | Refresh | Receive Specimen |
+| F6 / PF6 | Switch to 3270 | Verify Order |
+| F7 / PF7 | Page Up | Up (Page Up) |
+| F8 / PF8 | Page Down | Down (Page Down) |
+| F9 / PF9 | Verify Order | Switch to 5250 |
+| F10 / PF10 | Receive Specimen | Refresh |
+| F11 / PF11 | Results | Sign Off |
+| F12 / PF12 | Cancel / Back | Cancel / Back |
+
 ## Control-plane actions (`/_emulator/actions/{name}`)
 
 | Action | Payload | Effect |
@@ -144,9 +182,21 @@ Each delivery carries:
 | `verify_results` | `{"order_id", "verifier_id"?, "comments"?}` | Verifies and releases final results (`result.final` webhook). |
 | `trigger_critical_value` | `{"order_id", "test_code"?, "value"?, "instrument_id"?}` | Posts a panic value crossing critical thresholds and triggers `critical_value.detected`. |
 
+## Native terminal clients
+
+Enable [native TN5250 and TN3270 listeners](../howto/native-clients.md#lis-terminals)
+to use the same orders, results, custody records and actions as the browser. The
+listeners use loopback only and are off by default. Each connection signs in with
+its own synthetic LIS API key. Display, navigation and entry use a single 60-character
+input field on a 24 by 80 CP037 screen.
+
 ## Known gaps
+
+- Terminal support covers basic TN3270 and TN5250 display sessions. Extended
+  TN3270E, printer sessions, host OS commands, TLS and automatic sign-on are omitted.
 
 - Single synthetic tenant (*Halcyon Advisory Group*); no multi-lab billing/CPT claims, reflex-test auto-ordering, or send-out reference lab routing.
 - HL7v2 parser covers `ORM^O01` (`NW`/`CA`) and `ORU^R01` with standard delimiters (`|^~\&`); no `QBP`/`RSP` query messages, repeating field escape decoding, or TLS on the loopback MLLP listener.
 - Westgard QC evaluates `1-2s`, `1-3s`, and `2-2s` multirules (`R-4s`, `4-1s`, and `10x` rules are omitted).
 - FHIR R4 facade projects live LIS state for `Patient`, `ServiceRequest`, `Specimen`, `Observation`, and `DiagnosticReport`; PATCH/PUT updates, `$everything`, and SMART launch contexts are not implemented.
+- The `GET /ui` green-screen terminal authenticates with `X-API-Key` only (no OAuth flow) and covers worklist, accession lookup, order detail, result entry, specimen receive, and verification; specimen reject/aliquot, result amendments, critical-alert read-back acknowledgement, QC runs, HL7v2 consoles, and inline PDF preview remain REST-only.

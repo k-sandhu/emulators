@@ -89,6 +89,21 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
     hub = _hub(args)
 
+    terminals = {"3270": args.tn3270_port, "5250": args.tn5250_port}
+    enabled = {mode: port for mode, port in terminals.items() if port is not None}
+    if enabled and "lis" not in hub.providers:
+        raise SystemExit(
+            "Native terminals require the lis provider (use --providers lis or --profile desktop)"
+        )
+    ports = [port for port in enabled.values() if port != 0]
+    if any(port < 1 or port > 65535 for port in ports) or len(ports) != len(set(ports)):
+        raise SystemExit("Use distinct TCP ports from 1 to 65535 or 0 for automatic assignment")
+    http_ports = {args.port, args.https_port}
+    if args.provider_ports:
+        http_ports.update(p.default_port for p in hub.providers.values())
+    if http_ports.intersection(ports):
+        raise SystemExit("Terminal ports must be distinct from the HTTP and HTTPS listeners")
+
     class Server(uvicorn.Server):
         @contextlib.contextmanager
         def capture_signals(self):  # type: ignore[override]
@@ -135,11 +150,20 @@ def cmd_serve(args: argparse.Namespace) -> int:
         f"emulators — seed={hub.seed!r} anchor={hub.world.anchor.date()} providers={','.join(hub.providers)}"
     )
     print("\n".join(lines))
+    host_display = "localhost" if args.host in ("0.0.0.0", "::") else args.host
+    print(f"  {'workbench UI':<22} http://{host_display}:{args.port}/_emulator/ui")
     print("  control plane          GET /_emulator  ·  POST /_emulator/reset  ·  /<provider>/_emulator/docs")
     sys.stdout.flush()
 
     async def run() -> None:
-        await asyncio.gather(*(s.serve() for s in servers))
+        async with contextlib.AsyncExitStack() as stack:
+            if enabled:
+                from emulators.providers.lis.native import lis_terminal_server
+
+                for mode, port in enabled.items():
+                    bound = await stack.enter_async_context(lis_terminal_server(hub, mode, port=port))
+                    print(f"  LIS TN{mode}             127.0.0.1:{bound}", flush=True)
+            await asyncio.gather(*(s.serve() for s in servers))
 
     try:
         asyncio.run(run())
@@ -413,6 +437,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.environ.get("EMULATORS_PROVIDER_PORTS", "1") != "0",
     )
     serve.add_argument("--no-provider-ports", dest="provider_ports", action="store_false")
+    for mode in ("3270", "5250"):
+        serve.add_argument(
+            f"--tn{mode}-port",
+            type=int,
+            metavar="PORT",
+            help=f"Enable the native LIS TN{mode} listener on loopback (0 picks a free port)",
+        )
     serve.add_argument("--certs-dir", default=os.environ.get("EMULATORS_CERTS_DIR", ".emulators/certs"))
     serve.add_argument("--seed", default=None)
     serve.add_argument("--anchor", default=None, help="world anchor date, e.g. 2026-10-01")

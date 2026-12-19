@@ -1,0 +1,3016 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self';">
+  <title>Halcyon LIS Green Screen Terminal (5250 / 3270)</title>
+  <style>
+    :root {
+      --font-mono: "IBM Plex Mono", "Liberation Mono", "DejaVu Sans Mono", "Courier New", ui-monospace, monospace;
+      --bg: #020a04;
+      --bg-panel: #041207;
+      --bg-input: #061c0b;
+      --fg: #44f56f;
+      --fg-dim: #299e46;
+      --fg-bright: #effff2;
+      --accent: #42e8e8;
+      --warn: #ffd24a;
+      --err: #ff6060;
+      --err-bg: #2e0707;
+      --border: #1d5c2c;
+      --border-strong: #44f56f;
+      --key-bg: #08200e;
+      --key-border: #2c7a3e;
+      --focus: #fff3a1;
+      --oia-bg: #010602;
+    }
+
+    body.mode-3270 {
+      --bg: #000000;
+      --bg-panel: #02060a;
+      --bg-input: #061018;
+      --fg: #4cff82;
+      --fg-dim: #2a9c4e;
+      --fg-bright: #ffffff;
+      --accent: #38e8ff;
+      --warn: #ffd24a;
+      --err: #ff5c5c;
+      --err-bg: #310505;
+      --border: #1b6578;
+      --border-strong: #38e8ff;
+      --key-bg: #041822;
+      --key-border: #26869e;
+      --focus: #ffd24a;
+      --oia-bg: #000000;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: #000000;
+      color: var(--fg);
+      font-family: var(--font-mono);
+      font-size: 14px;
+      line-height: 1.4;
+    }
+
+    body {
+      display: flex;
+      justify-content: center;
+      padding: 12px;
+      background: var(--bg);
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      background: var(--fg-bright);
+      color: #000000;
+      padding: 6px 10px;
+      font-weight: 700;
+      z-index: 100;
+    }
+
+    .skip-link:focus {
+      left: 8px;
+      top: 8px;
+      outline: 2px solid var(--focus);
+    }
+
+    .crt-shell {
+      position: relative;
+      width: 100%;
+      max-width: 1080px;
+      min-height: calc(100vh - 24px);
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-panel);
+      border: 2px solid var(--border-strong);
+      box-shadow: 0 0 0 2px var(--border);
+      overflow: hidden;
+    }
+
+    .crt-shell::after {
+      content: "";
+      pointer-events: none;
+      position: absolute;
+      inset: 0;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(0, 0, 0, 0) 0px,
+        rgba(0, 0, 0, 0) 2px,
+        rgba(0, 0, 0, 0.14) 3px
+      );
+      opacity: 0.45;
+    }
+
+    body.mode-3270 .crt-shell::after {
+      opacity: 0.25;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .crt-shell::after {
+        display: none;
+      }
+      .cursor-block {
+        animation: none;
+      }
+    }
+
+    /* Top workstation bar */
+    .term-header {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+      z-index: 1;
+    }
+
+    body.mode-3270 .term-header {
+      border-bottom: 2px solid var(--accent);
+      color: var(--accent);
+    }
+
+    .hdr-left, .hdr-right {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      font-size: 13px;
+    }
+
+    .hdr-right {
+      justify-content: flex-end;
+    }
+
+    .hdr-center {
+      text-align: center;
+      font-weight: 700;
+      color: var(--fg-bright);
+      letter-spacing: 0.06em;
+      font-size: 15px;
+    }
+
+    body.mode-3270 .hdr-center {
+      color: var(--warn);
+    }
+
+    .mode-pill {
+      display: inline-flex;
+      gap: 4px;
+      align-items: center;
+    }
+
+    .mode-btn {
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 2px 7px;
+      cursor: pointer;
+      background: var(--key-bg);
+      color: var(--accent);
+      border: 1px solid var(--key-border);
+      text-transform: uppercase;
+    }
+
+    .mode-btn[aria-pressed="true"] {
+      background: var(--fg);
+      color: #000000;
+      border-color: var(--fg-bright);
+    }
+
+    body.mode-3270 .mode-btn[aria-pressed="true"] {
+      background: var(--accent);
+      color: #000000;
+    }
+
+    /* Command bar placement: 5250 at bottom, 3270 at top */
+    .cmd-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      background: var(--bg);
+      z-index: 1;
+    }
+
+    body.mode-5250 .cmd-bar {
+      order: 3;
+      border-top: 1px dashed var(--border);
+    }
+
+    body.mode-3270 .cmd-bar {
+      order: 1;
+      border-bottom: 1px dashed var(--accent);
+    }
+
+    .cmd-prompt {
+      font-weight: 700;
+      color: var(--fg-bright);
+      white-space: nowrap;
+    }
+
+    body.mode-3270 .cmd-prompt {
+      color: var(--warn);
+    }
+
+    .cmd-input {
+      flex: 1 1 260px;
+      min-width: 180px;
+    }
+
+    .scroll-indicator {
+      color: var(--accent);
+      font-size: 13px;
+      white-space: nowrap;
+    }
+
+    /* Main screen body */
+    .term-main {
+      order: 2;
+      flex: 1 1 auto;
+      padding: 12px 14px;
+      overflow-x: auto;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .screen-title-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 4px;
+    }
+
+    .screen-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--fg-bright);
+      letter-spacing: 0.04em;
+    }
+
+    body.mode-3270 .screen-title {
+      color: var(--accent);
+    }
+
+    .screen-subtitle {
+      font-size: 12px;
+      color: var(--accent);
+    }
+
+    body.mode-3270 .screen-subtitle {
+      color: var(--warn);
+    }
+
+    /* Inputs & Buttons */
+    input[type="text"],
+    input[type="password"],
+    input[type="number"],
+    select,
+    textarea {
+      font-family: inherit;
+      font-size: 14px;
+      color: var(--fg-bright);
+      background: var(--bg-input);
+      border: 0;
+      border-bottom: 1px dashed var(--accent);
+      padding: 3px 6px;
+      min-height: 28px;
+    }
+
+    body.mode-3270 input[type="text"],
+    body.mode-3270 input[type="password"],
+    body.mode-3270 input[type="number"],
+    body.mode-3270 select,
+    body.mode-3270 textarea {
+      color: var(--warn);
+      border: 1px solid var(--border);
+      border-bottom: 1px solid var(--accent);
+    }
+
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible,
+    a:focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: 2px;
+    }
+
+    .btn {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 4px 10px;
+      min-height: 28px;
+      cursor: pointer;
+      background: var(--key-bg);
+      color: var(--fg-bright);
+      border: 1px solid var(--border-strong);
+      text-transform: uppercase;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--fg);
+      color: #000000;
+    }
+
+    body.mode-3270 .btn:hover:not(:disabled) {
+      background: var(--accent);
+      color: #000000;
+    }
+
+    .btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+
+    .btn-warn {
+      color: var(--warn);
+      border-color: var(--warn);
+    }
+
+    .btn-warn:hover:not(:disabled) {
+      background: var(--warn);
+      color: #000000;
+    }
+
+    .btn-danger {
+      color: var(--err);
+      border-color: var(--err);
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      background: var(--err);
+      color: #000000;
+    }
+
+    .btn-link {
+      font-family: inherit;
+      font-size: inherit;
+      padding: 1px 4px;
+      background: transparent;
+      color: var(--accent);
+      border: 1px solid transparent;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+
+    .btn-link:hover {
+      color: #000000;
+      background: var(--accent);
+      text-decoration: none;
+    }
+
+    /* Form grids */
+    .field-grid {
+      display: grid;
+      grid-template-columns: max-content minmax(200px, 1fr);
+      gap: 8px 14px;
+      align-items: center;
+      max-width: 720px;
+    }
+
+    .field-label {
+      color: var(--accent);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    body.mode-5250 .field-label::after {
+      content: " . . :";
+      color: var(--fg-dim);
+      font-weight: 400;
+    }
+
+    body.mode-3270 .field-label {
+      color: var(--accent);
+    }
+
+    body.mode-3270 .field-label::after {
+      content: " ===>";
+      color: var(--warn);
+      font-weight: 400;
+    }
+
+    .field-hint {
+      grid-column: 2;
+      font-size: 12px;
+      color: var(--fg-dim);
+      margin-top: -4px;
+    }
+
+    .form-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      padding: 6px 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+
+    .filter-bar label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 13px;
+      color: var(--accent);
+    }
+
+    .opt-legend {
+      font-size: 12px;
+      color: var(--accent);
+      padding: 2px 0;
+    }
+
+    /* Tables / Subfiles */
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    th {
+      text-align: left;
+      padding: 5px 8px;
+      color: var(--fg-bright);
+      border-bottom: 1px solid var(--border-strong);
+      background: var(--bg);
+      white-space: nowrap;
+      font-weight: 700;
+    }
+
+    body.mode-3270 th {
+      color: var(--accent);
+      border-bottom: 2px solid var(--accent);
+    }
+
+    td {
+      padding: 4px 8px;
+      border-bottom: 1px solid rgba(45, 130, 70, 0.28);
+      vertical-align: middle;
+      white-space: nowrap;
+    }
+
+    tr.selected-row {
+      background: rgba(68, 245, 111, 0.14);
+    }
+
+    body.mode-3270 tr.selected-row {
+      background: rgba(56, 232, 255, 0.16);
+    }
+
+    tr.crit-row {
+      background: var(--err-bg);
+      color: var(--err);
+    }
+
+    .opt-input {
+      width: 36px;
+      text-align: center;
+      text-transform: uppercase;
+      padding: 2px 2px;
+      min-height: 24px;
+    }
+
+    .flag-badge {
+      display: inline-block;
+      font-weight: 700;
+      padding: 0 4px;
+      border: 1px solid currentColor;
+      font-size: 12px;
+    }
+
+    .flag-norm {
+      color: var(--fg);
+      border-color: var(--fg-dim);
+    }
+
+    .flag-abn {
+      color: var(--warn);
+    }
+
+    .flag-crit {
+      color: var(--err);
+      background: var(--err-bg);
+    }
+
+    /* Key-value detail panels */
+    .detail-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 10px;
+    }
+
+    .box {
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      background: var(--bg);
+    }
+
+    .box-title {
+      margin: 0 0 6px 0;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--fg-bright);
+      border-bottom: 1px dashed var(--border);
+      padding-bottom: 2px;
+      text-transform: uppercase;
+    }
+
+    body.mode-3270 .box-title {
+      color: var(--warn);
+    }
+
+    .kv-list {
+      display: grid;
+      grid-template-columns: max-content 1fr;
+      gap: 3px 10px;
+      margin: 0;
+      font-size: 13px;
+    }
+
+    .kv-list dt {
+      color: var(--accent);
+      font-weight: 700;
+    }
+
+    .kv-list dd {
+      margin: 0;
+      color: var(--fg-bright);
+      overflow-wrap: anywhere;
+    }
+
+    /* Banner boxes (signon, errors, critical alerts) */
+    .signon-box {
+      max-width: 680px;
+      border: 1px solid var(--border-strong);
+      padding: 14px 16px;
+      background: var(--bg);
+    }
+
+    .ascii-banner {
+      margin: 0 0 12px 0;
+      color: var(--fg);
+      font-size: 12px;
+      line-height: 1.2;
+      overflow-x: auto;
+    }
+
+    body.mode-3270 .ascii-banner {
+      color: var(--accent);
+    }
+
+    .alert-banner {
+      border: 2px solid var(--err);
+      background: var(--err-bg);
+      color: var(--err);
+      padding: 6px 10px;
+      font-weight: 700;
+    }
+
+    .pager-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--accent);
+    }
+
+    .more-indicator {
+      font-weight: 700;
+      color: var(--fg-bright);
+    }
+
+    /* Status / message line */
+    .status-line {
+      order: 4;
+      padding: 5px 12px;
+      min-height: 28px;
+      border-top: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--fg-bright);
+      font-size: 13px;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .status-line.status-error {
+      background: var(--err-bg);
+      color: var(--err);
+      border-top-color: var(--err);
+      font-weight: 700;
+    }
+
+    .status-line.status-warn {
+      color: var(--warn);
+      font-weight: 700;
+    }
+
+    .status-line.status-ok {
+      color: var(--fg-bright);
+    }
+
+    /* Function key bars — visibly distinct per mode */
+    .fkey-bar {
+      order: 5;
+      padding: 7px 12px;
+      border-top: 1px solid var(--border-strong);
+      background: var(--bg);
+      z-index: 1;
+    }
+
+    body.mode-5250 .fkey-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 4px 8px;
+    }
+
+    body.mode-3270 .fkey-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 5px 10px;
+    }
+
+    .fkey-btn {
+      font-family: inherit;
+      font-size: 12px;
+      text-align: left;
+      padding: 3px 6px;
+      min-height: 26px;
+      cursor: pointer;
+      background: var(--key-bg);
+      color: var(--accent);
+      border: 1px solid var(--key-border);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    body.mode-3270 .fkey-btn {
+      border-style: double;
+      border-width: 3px;
+      color: var(--fg-bright);
+    }
+
+    .fkey-btn strong {
+      color: var(--fg-bright);
+      margin-right: 4px;
+    }
+
+    body.mode-3270 .fkey-btn strong {
+      color: var(--warn);
+    }
+
+    .fkey-btn:hover:not(:disabled) {
+      background: var(--accent);
+      color: #000000;
+    }
+
+    .fkey-btn:hover:not(:disabled) strong {
+      color: #000000;
+    }
+
+    .fkey-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    .pa-row {
+      display: none;
+      margin-top: 6px;
+      padding-top: 5px;
+      border-top: 1px dashed var(--border);
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    body.mode-3270 .pa-row {
+      display: flex;
+    }
+
+    /* Operator Information Area (OIA) */
+    .oia-bar {
+      order: 6;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 12px;
+      background: var(--oia-bg);
+      border-top: 2px solid var(--border-strong);
+      font-size: 12px;
+      color: var(--fg);
+      z-index: 1;
+    }
+
+    body.mode-3270 .oia-bar {
+      color: var(--accent);
+      border-top-color: var(--accent);
+    }
+
+    .oia-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .oia-badge {
+      font-weight: 700;
+      padding: 0 4px;
+      border: 1px solid var(--border);
+    }
+
+    .oia-busy {
+      color: var(--warn);
+      border-color: var(--warn);
+    }
+
+    .oia-mw {
+      color: var(--err);
+      border-color: var(--err);
+    }
+
+    .cursor-block {
+      display: inline-block;
+      width: 8px;
+      height: 14px;
+      background: var(--fg);
+      vertical-align: middle;
+      animation: blink 1s steps(2, start) infinite;
+    }
+
+    body.mode-3270 .cursor-block {
+      background: var(--warn);
+    }
+
+    @keyframes blink {
+      to { opacity: 0; }
+    }
+
+    .row-actions {
+      display: inline-flex;
+      gap: 4px;
+    }
+
+    .row-act-btn {
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1px 5px;
+      cursor: pointer;
+      background: var(--key-bg);
+      color: var(--accent);
+      border: 1px solid var(--key-border);
+    }
+
+    .row-act-btn:hover {
+      background: var(--accent);
+      color: #000000;
+    }
+
+    .help-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 10px;
+    }
+
+    .mono-note {
+      font-size: 12px;
+      color: var(--fg-dim);
+    }
+
+    @media (max-width: 720px) {
+      .term-header {
+        grid-template-columns: 1fr;
+        text-align: left;
+      }
+      .hdr-center {
+        text-align: left;
+      }
+      .hdr-right {
+        justify-content: flex-start;
+      }
+      .field-grid {
+        grid-template-columns: 1fr;
+      }
+      .field-hint {
+        grid-column: 1;
+      }
+    }
+  </style>
+</head>
+<body class="mode-5250">
+  <a class="skip-link" href="#screen-main">Skip to terminal screen</a>
+
+  <div class="crt-shell" id="crt-shell">
+    <header class="term-header" role="banner">
+      <div class="hdr-left">
+        <span id="hdr-sys">SYSTEM: HALCYON1</span>
+        <span id="hdr-screen-id">SIGNON</span>
+      </div>
+      <div class="hdr-center" id="hdr-title">HALCYON LIS - IBM i 5250 WORKSTATION</div>
+      <div class="hdr-right">
+        <span id="hdr-operator">USER: *NONE</span>
+        <div class="mode-pill" role="group" aria-label="Terminal emulation mode">
+          <button type="button" class="mode-btn" id="btn-mode-5250" data-mode="5250" aria-pressed="true">5250</button>
+          <button type="button" class="mode-btn" id="btn-mode-3270" data-mode="3270" aria-pressed="false">3270</button>
+        </div>
+      </div>
+    </header>
+
+    <form class="cmd-bar" id="cmd-form" autocomplete="off" aria-label="Workstation command line">
+      <label class="cmd-prompt" for="cmd-input" id="cmd-prompt">===&gt;</label>
+      <input
+        type="text"
+        id="cmd-input"
+        class="cmd-input"
+        name="command"
+        spellcheck="false"
+        placeholder="WRK | ACC-2026-000001 | RES | RCV | VFY | MODE 3270 | HELP | SIGNOFF"
+        aria-describedby="cmd-help"
+      >
+      <button type="submit" class="btn" id="cmd-submit">Enter</button>
+      <span class="scroll-indicator" id="scroll-indicator">Scroll: PAGE</span>
+      <span class="sr-only" id="cmd-help">Type a workstation command or accession number and press Enter.</span>
+    </form>
+
+    <main class="term-main" id="screen-main" tabindex="-1" aria-label="Terminal workspace">
+      <div id="screen-root"></div>
+    </main>
+
+    <div
+      class="status-line status-ok"
+      id="status-line"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    >
+      <span id="status-code">[RDY]</span>
+      <span id="status-msg">Enter LIS API key to sign on (local test key: lis_test_local).</span>
+    </div>
+
+    <nav class="fkey-bar" id="fkey-bar" aria-label="Terminal function keys">
+      <div class="fkey-grid" id="fkey-grid"></div>
+      <div class="pa-row" id="pa-row" aria-label="3270 Program Attention keys">
+        <span class="mono-note">3270 KEYS:</span>
+        <button type="button" class="fkey-btn" id="btn-3270-enter"><strong>ENTER</strong>Transmit</button>
+        <button type="button" class="fkey-btn" id="btn-3270-clear"><strong>CLEAR</strong>Refresh/Reset</button>
+        <button type="button" class="fkey-btn" id="btn-3270-pa1"><strong>PA1</strong>Cancel/Back</button>
+        <button type="button" class="fkey-btn" id="btn-3270-pa2"><strong>PA2</strong>Worklist</button>
+      </div>
+    </nav>
+
+    <footer class="oia-bar" role="contentinfo" aria-label="Operator Information Area">
+      <div class="oia-group">
+        <span class="oia-badge" id="oia-mode">5250-DSP01</span>
+        <span class="oia-badge" id="oia-lock">READY</span>
+        <span id="oia-mw" class="oia-badge" hidden>MW</span>
+        <span id="oia-active-ord">ORD: *NONE</span>
+      </div>
+      <div class="oia-group">
+        <span id="oia-clock">LOCAL</span>
+        <span id="oia-cursor-hint">KBD: F1-F12 PgUp/PgDn Esc</span>
+        <span class="cursor-block" aria-hidden="true"></span>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      var VALID_CONDITIONS = ["acceptable", "hemolyzed", "lipemic", "qns", "clotted"];
+      var VALID_STATUSES = ["", "ordered", "collected", "in_lab", "preliminary", "final", "amended", "cancelled"];
+      var VALID_PRIORITIES = ["", "routine", "stat", "asap"];
+
+      var SCREEN_IDS = {
+        "5250": {
+          signon: "SIGNON",
+          worklist: "WRKLAB",
+          lookup: "DSPACCN",
+          detail: "DSPORD",
+          results: "DSPRSLT",
+          receive: "RCVSPEC",
+          verify: "VRFYORD",
+          help: "HLPKBD"
+        },
+        "3270": {
+          signon: "LISSIGN",
+          worklist: "LISWORK",
+          lookup: "LISACCN",
+          detail: "LISORD",
+          results: "LISRSLT",
+          receive: "LISRCV",
+          verify: "LISVFY",
+          help: "LISHELP"
+        }
+      };
+
+      var FKEY_DEFS = {
+        "5250": [
+          { key: "F1", label: "Help", action: "help" },
+          { key: "F2", label: "Worklist", action: "worklist" },
+          { key: "F3", label: "Exit/Off", action: "exit" },
+          { key: "F4", label: "Lookup", action: "lookup" },
+          { key: "F5", label: "Refresh", action: "refresh" },
+          { key: "F6", label: "Mode3270", action: "switch_mode" },
+          { key: "F7", label: "PageUp", action: "page_up" },
+          { key: "F8", label: "PageDn", action: "page_down" },
+          { key: "F9", label: "Verify", action: "verify" },
+          { key: "F10", label: "Receive", action: "receive" },
+          { key: "F11", label: "Results", action: "results" },
+          { key: "F12", label: "Cancel", action: "cancel" }
+        ],
+        "3270": [
+          { key: "F1", disp: "PF1", label: "Help", action: "help" },
+          { key: "F2", disp: "PF2", label: "Lookup", action: "lookup" },
+          { key: "F3", disp: "PF3", label: "End", action: "exit" },
+          { key: "F4", disp: "PF4", label: "Results", action: "results" },
+          { key: "F5", disp: "PF5", label: "Receive", action: "receive" },
+          { key: "F6", disp: "PF6", label: "Verify", action: "verify" },
+          { key: "F7", disp: "PF7", label: "Up", action: "page_up" },
+          { key: "F8", disp: "PF8", label: "Down", action: "page_down" },
+          { key: "F9", disp: "PF9", label: "Mode5250", action: "switch_mode" },
+          { key: "F10", disp: "PF10", label: "Refresh", action: "refresh" },
+          { key: "F11", disp: "PF11", label: "SignOff", action: "signoff" },
+          { key: "F12", disp: "PF12", label: "Cancel", action: "cancel" }
+        ]
+      };
+
+      var state = {
+        mode: parseInitialMode(),
+        screen: "signon",
+        prevScreen: "worklist",
+        apiKey: "",
+        operator: "",
+        busy: false,
+        orders: [],
+        totalOrders: 0,
+        hasMore: false,
+        nextCursor: null,
+        cursorStack: [null],
+        filters: {
+          limit: 8,
+          status: "",
+          priority: "",
+          patient_mrn: ""
+        },
+        selectedOrderId: "",
+        orderDetail: null,
+        patientDetail: null,
+        specimenDetail: null,
+        custodyLog: [],
+        orderResults: [],
+        catalogTests: [],
+        lastAlerts: [],
+        lookupDraft: "",
+        receiveDraft: {
+          specimen_id: "",
+          condition: "acceptable",
+          volume_ml: "",
+          rack: "",
+          box: "",
+          slot: "",
+          notes: ""
+        },
+        verifyDraft: {
+          order_id: "",
+          verified_by: "",
+          comments: ""
+        },
+        resultDraft: {
+          test_code: "",
+          value: "",
+          instrument_id: "",
+          notes: ""
+        },
+        statusKind: "ok",
+        statusCode: "[RDY]",
+        statusMsg: "Enter LIS API key to sign on (local test key: lis_test_local)."
+      };
+
+      var dom = {
+        body: document.body,
+        hdrSys: document.getElementById("hdr-sys"),
+        hdrScreenId: document.getElementById("hdr-screen-id"),
+        hdrTitle: document.getElementById("hdr-title"),
+        hdrOperator: document.getElementById("hdr-operator"),
+        btn5250: document.getElementById("btn-mode-5250"),
+        btn3270: document.getElementById("btn-mode-3270"),
+        cmdForm: document.getElementById("cmd-form"),
+        cmdPrompt: document.getElementById("cmd-prompt"),
+        cmdInput: document.getElementById("cmd-input"),
+        scrollInd: document.getElementById("scroll-indicator"),
+        screenRoot: document.getElementById("screen-root"),
+        statusLine: document.getElementById("status-line"),
+        statusCode: document.getElementById("status-code"),
+        statusMsg: document.getElementById("status-msg"),
+        fkeyGrid: document.getElementById("fkey-grid"),
+        oiaMode: document.getElementById("oia-mode"),
+        oiaLock: document.getElementById("oia-lock"),
+        oiaMw: document.getElementById("oia-mw"),
+        oiaActiveOrd: document.getElementById("oia-active-ord"),
+        oiaClock: document.getElementById("oia-clock"),
+        oiaCursorHint: document.getElementById("oia-cursor-hint"),
+        btn3270Enter: document.getElementById("btn-3270-enter"),
+        btn3270Clear: document.getElementById("btn-3270-clear"),
+        btn3270Pa1: document.getElementById("btn-3270-pa1"),
+        btn3270Pa2: document.getElementById("btn-3270-pa2")
+      };
+
+      function parseInitialMode() {
+        try {
+          var params = new URLSearchParams(window.location.search || "");
+          var raw = String(params.get("mode") || "").trim();
+          return raw === "3270" ? "3270" : "5250";
+        } catch (_err) {
+          return "5250";
+        }
+      }
+
+      function el(tag, attrs, children) {
+        var node = document.createElement(tag);
+        if (attrs) {
+          var keys = Object.keys(attrs);
+          for (var i = 0; i < keys.length; i++) {
+            var k = keys[i];
+            var v = attrs[k];
+            if (v === null || v === undefined || v === false) {
+              continue;
+            }
+            if (k === "class") {
+              node.className = String(v);
+            } else if (k === "text") {
+              node.textContent = String(v);
+            } else if (k === "checked" || k === "disabled" || k === "selected" || k === "hidden" || k === "required") {
+              node[k] = Boolean(v);
+            } else if (k.indexOf("on") === 0 && typeof v === "function") {
+              node.addEventListener(k.slice(2).toLowerCase(), v);
+            } else {
+              node.setAttribute(k, String(v));
+            }
+          }
+        }
+        if (children) {
+          for (var j = 0; j < children.length; j++) {
+            var ch = children[j];
+            if (ch === null || ch === undefined || ch === false) {
+              continue;
+            }
+            if (typeof ch === "string" || typeof ch === "number") {
+              node.appendChild(document.createTextNode(String(ch)));
+            } else {
+              node.appendChild(ch);
+            }
+          }
+        }
+        return node;
+      }
+
+      function setStatus(kind, code, msg) {
+        state.statusKind = kind;
+        state.statusCode = code;
+        state.statusMsg = msg;
+        dom.statusLine.className = "status-line status-" + kind;
+        dom.statusLine.setAttribute("role", kind === "error" ? "alert" : "status");
+        dom.statusLine.setAttribute("aria-live", kind === "error" ? "assertive" : "polite");
+        dom.statusCode.textContent = code;
+        dom.statusMsg.textContent = msg;
+        dom.oiaMw.hidden = kind !== "error" && kind !== "warn";
+        dom.oiaMw.className = kind === "error" ? "oia-badge oia-mw" : "oia-badge oia-busy";
+      }
+
+      function setBusy(isBusy) {
+        state.busy = isBusy;
+        dom.oiaLock.textContent = isBusy ? "II BUSY" : "READY";
+        dom.oiaLock.className = isBusy ? "oia-badge oia-busy" : "oia-badge";
+      }
+
+      function updateClock() {
+        var now = new Date();
+        var hh = String(now.getHours()).padStart(2, "0");
+        var mm = String(now.getMinutes()).padStart(2, "0");
+        var ss = String(now.getSeconds()).padStart(2, "0");
+        dom.oiaClock.textContent = hh + ":" + mm + ":" + ss;
+      }
+
+      function formatStamp(iso) {
+        if (!iso) {
+          return "-";
+        }
+        return String(iso).replace("T", " ").replace("Z", "").slice(0, 16);
+      }
+
+      function formatStorage(loc) {
+        if (!loc || typeof loc !== "object") {
+          return "-";
+        }
+        return [loc.rack, loc.box, loc.slot].filter(Boolean).join("/");
+      }
+
+      function makeFlagBadge(flag, isCritical, deltaFlag, deltaPct) {
+        var f = String(flag || "N");
+        var cls = "flag-badge flag-norm";
+        var label = f;
+        if (isCritical || f === "HH" || f === "LL") {
+          cls = "flag-badge flag-crit";
+          label = f + " *CRIT*";
+        } else if (f === "H" || f === "L" || f === "A") {
+          cls = "flag-badge flag-abn";
+        }
+        var wrap = el("span", {}, [el("span", { class: cls, text: label })]);
+        if (deltaFlag) {
+          wrap.appendChild(document.createTextNode(" "));
+          wrap.appendChild(
+            el("span", {
+              class: "flag-badge flag-abn",
+              text: "DELTA" + (deltaPct !== null && deltaPct !== undefined ? " " + deltaPct + "%" : "")
+            })
+          );
+        }
+        return wrap;
+      }
+
+      function apiErrorFrom(status, payload) {
+        if (payload && payload.error && typeof payload.error === "object") {
+          return {
+            status: status,
+            code: String(payload.error.code || "HTTP_" + status),
+            message: String(payload.error.message || "Request failed with HTTP " + status + ".")
+          };
+        }
+        return {
+          status: status,
+          code: "HTTP_" + status,
+          message: "Request failed with HTTP " + status + "."
+        };
+      }
+
+      async function apiRequest(relPath, options, apiKeyOverride) {
+        var key = apiKeyOverride !== undefined ? apiKeyOverride : state.apiKey;
+        var opts = options || {};
+        var headers = {
+          "Accept": "application/json",
+          "X-API-Key": key
+        };
+        if (opts.body !== undefined) {
+          headers["Content-Type"] = "application/json";
+        }
+        setBusy(true);
+        try {
+          var resp = await fetch(relPath, {
+            method: opts.method || "GET",
+            headers: headers,
+            body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+            credentials: "omit"
+          });
+          var text = await resp.text();
+          var data = null;
+          if (text) {
+            try {
+              data = JSON.parse(text);
+            } catch (_parseErr) {
+              data = null;
+            }
+          }
+          if (!resp.ok) {
+            throw apiErrorFrom(resp.status, data);
+          }
+          return data;
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      function syncChrome() {
+        var is3270 = state.mode === "3270";
+        dom.body.className = is3270 ? "mode-3270" : "mode-5250";
+        dom.btn5250.setAttribute("aria-pressed", String(!is3270));
+        dom.btn3270.setAttribute("aria-pressed", String(is3270));
+        dom.hdrSys.textContent = is3270 ? "TSO/CICS: HALCLIS" : "SYSTEM: HALCYON1";
+        dom.hdrTitle.textContent = is3270
+          ? "HALCYON LIS - z/OS 3270 PANEL"
+          : "HALCYON LIS - IBM i 5250 WORKSTATION";
+        dom.hdrScreenId.textContent = SCREEN_IDS[state.mode][state.screen] || "LIS";
+        dom.hdrOperator.textContent = state.apiKey
+          ? "USER: " + (state.operator || "LABTECH")
+          : "USER: *NONE";
+        dom.cmdPrompt.textContent = is3270 ? "Command ===>" : "===>";
+        dom.cmdInput.setAttribute(
+          "placeholder",
+          "WRK | ACC-2026-000001 | RES | RCV | VFY | MODE " + (is3270 ? "5250" : "3270") + " | HELP | SIGNOFF"
+        );
+        dom.scrollInd.textContent = is3270 ? "Scroll ===> PAGE" : (state.hasMore ? "More..." : "Bottom");
+        dom.oiaMode.textContent = is3270 ? "3270-L3270A01" : "5250-DSP01";
+        dom.oiaActiveOrd.textContent = state.orderDetail
+          ? "ACC: " + state.orderDetail.accession_number
+          : "ORD: *NONE";
+        dom.oiaCursorHint.textContent = is3270
+          ? "KBD: PF1-PF12 Enter/Up/Down/Esc"
+          : "KBD: F1-F12 PgUp/PgDn Esc";
+        renderFKeys();
+      }
+
+      function isFKeyDisabled(action) {
+        if (!state.apiKey) {
+          return action !== "help" && action !== "switch_mode" && action !== "cancel";
+        }
+        if (action === "page_up") {
+          return state.screen !== "worklist" || state.cursorStack.length <= 1;
+        }
+        if (action === "page_down") {
+          return state.screen !== "worklist" || !state.hasMore || !state.nextCursor;
+        }
+        return false;
+      }
+
+      function renderFKeys() {
+        var defs = FKEY_DEFS[state.mode];
+        var buttons = [];
+        for (var i = 0; i < defs.length; i++) {
+          (function (def) {
+            var disp = def.disp || def.key;
+            var btn = el(
+              "button",
+              {
+                type: "button",
+                class: "fkey-btn",
+                "data-fkey": def.key,
+                "data-action": def.action,
+                disabled: isFKeyDisabled(def.action),
+                "aria-label": disp + " " + def.label,
+                onclick: function () {
+                  handleAction(def.action);
+                }
+              },
+              [el("strong", { text: disp }), def.label]
+            );
+            buttons.push(btn);
+          })(defs[i]);
+        }
+        dom.fkeyGrid.replaceChildren.apply(dom.fkeyGrid, buttons);
+      }
+
+      function switchMode(targetMode) {
+        var next = targetMode === "3270" ? "3270" : "5250";
+        if (state.mode === next) {
+          return;
+        }
+        state.mode = next;
+        try {
+          var url = new URL(window.location.href);
+          url.searchParams.set("mode", next);
+          window.history.replaceState({}, "", url.toString());
+        } catch (_err) {
+          // Ignore history restriction on unusual origins.
+        }
+        setStatus("ok", "[MOD]", "Switched to " + next + " green-screen layout.");
+        render();
+      }
+
+      function goToScreen(nextScreen, focusSelector) {
+        if (state.screen !== nextScreen && state.screen !== "help") {
+          state.prevScreen = state.screen;
+        }
+        state.screen = nextScreen;
+        render();
+        if (focusSelector) {
+          var target = document.querySelector(focusSelector);
+          if (target && typeof target.focus === "function") {
+            target.focus();
+            return;
+          }
+        }
+        var mainHeading = document.getElementById("active-screen-title");
+        if (mainHeading && typeof mainHeading.focus === "function") {
+          mainHeading.focus();
+        }
+      }
+
+      function requireAuth() {
+        if (!state.apiKey) {
+          setStatus("warn", "[AUTH]", "Sign on with your LIS X-API-Key first.");
+          goToScreen("signon", "#signon-key");
+          return false;
+        }
+        return true;
+      }
+
+      async function loadWorklist(resetPage) {
+        if (!requireAuth()) {
+          return;
+        }
+        if (resetPage) {
+          state.cursorStack = [null];
+        }
+        var cursor = state.cursorStack[state.cursorStack.length - 1];
+        var params = new URLSearchParams();
+        params.set("limit", String(state.filters.limit));
+        if (cursor) {
+          params.set("cursor", cursor);
+        }
+        if (state.filters.status) {
+          params.set("status", state.filters.status);
+        }
+        if (state.filters.priority) {
+          params.set("priority", state.filters.priority);
+        }
+        if (state.filters.patient_mrn.trim()) {
+          params.set("patient_mrn", state.filters.patient_mrn.trim());
+        }
+        try {
+          var data = await apiRequest("./v1/orders?" + params.toString());
+          state.orders = Array.isArray(data.data) ? data.data : [];
+          state.totalOrders = Number(data.total || 0);
+          state.hasMore = Boolean(data.has_more);
+          state.nextCursor = data.next_cursor || null;
+          if (!state.selectedOrderId && state.orders.length > 0) {
+            state.selectedOrderId = state.orders[0].id;
+          }
+          setStatus(
+            "ok",
+            "[OK]",
+            "Loaded " + state.orders.length + " of " + state.totalOrders + " order(s) (page " + state.cursorStack.length + ")."
+          );
+          if (state.screen !== "worklist") {
+            goToScreen("worklist");
+          } else {
+            render();
+          }
+        } catch (err) {
+          setStatus("error", "[" + err.code + "]", err.message);
+          render();
+        }
+      }
+
+      async function ensureCatalogTests() {
+        if (state.catalogTests.length > 0 || !state.apiKey) {
+          return;
+        }
+        try {
+          var data = await apiRequest("./v1/catalog/tests?limit=100");
+          state.catalogTests = Array.isArray(data.data) ? data.data : [];
+        } catch (_err) {
+          // Optional helper list; validation still happens on submit.
+        }
+      }
+
+      async function loadOrderBundle(orderId, targetScreen) {
+        if (!requireAuth()) {
+          return;
+        }
+        try {
+          var order = await apiRequest("./v1/orders/" + encodeURIComponent(orderId));
+          state.orderDetail = order;
+          state.selectedOrderId = order.id;
+          state.receiveDraft.specimen_id = order.specimen_id || "";
+          state.verifyDraft.order_id = order.id;
+          if (!state.verifyDraft.verified_by && state.operator) {
+            state.verifyDraft.verified_by = state.operator;
+          }
+
+          var spec = null;
+          var custody = [];
+          if (order.specimen_id) {
+            try {
+              spec = await apiRequest("./v1/specimens/" + encodeURIComponent(order.specimen_id));
+            } catch (_specErr) {
+              spec = null;
+            }
+            try {
+              var cData = await apiRequest("./v1/specimens/" + encodeURIComponent(order.specimen_id) + "/custody");
+              custody = Array.isArray(cData.custody_log) ? cData.custody_log : [];
+            } catch (_custErr) {
+              custody = [];
+            }
+          }
+          state.specimenDetail = spec;
+          state.custodyLog = custody;
+
+          var pat = null;
+          if (order.patient_mrn) {
+            try {
+              pat = await apiRequest("./v1/patients/" + encodeURIComponent(order.patient_mrn));
+            } catch (_patErr) {
+              pat = null;
+            }
+          }
+          state.patientDetail = pat;
+
+          var resData = await apiRequest("./v1/orders/" + encodeURIComponent(order.id) + "/results");
+          state.orderResults = Array.isArray(resData.results) ? resData.results : [];
+
+          if (targetScreen === "results") {
+            await ensureCatalogTests();
+          }
+          setStatus(
+            "ok",
+            "[OK]",
+            "Loaded " + order.accession_number + " (" + order.status + ", " + state.orderResults.length + " result(s))."
+          );
+          goToScreen(targetScreen || "detail");
+        } catch (err) {
+          setStatus("error", "[" + err.code + "]", err.message);
+          render();
+        }
+      }
+
+      async function lookupByQuery(rawQuery) {
+        if (!requireAuth()) {
+          return;
+        }
+        var q = String(rawQuery || "").trim();
+        state.lookupDraft = q;
+        if (!q) {
+          setStatus("error", "[VAL]", "Enter an accession number (ACC-...), order ID (ord-...), or specimen ID (spec-...).");
+          render();
+          return;
+        }
+        try {
+          if (/^ord-/i.test(q)) {
+            await loadOrderBundle(q, "detail");
+            return;
+          }
+          if (/^spec-/i.test(q)) {
+            var sp = await apiRequest("./v1/specimens/" + encodeURIComponent(q));
+            if (sp && sp.order_id) {
+              await loadOrderBundle(sp.order_id, "detail");
+              return;
+            }
+          }
+          var byAcc = await apiRequest("./v1/specimens?accession_number=" + encodeURIComponent(q.toUpperCase()));
+          if (byAcc && Array.isArray(byAcc.data) && byAcc.data.length > 0) {
+            await loadOrderBundle(byAcc.data[0].order_id, "detail");
+            return;
+          }
+          // Fallback: exact order ID lookup (covers non-prefixed custom IDs).
+          var ord = await apiRequest("./v1/orders/" + encodeURIComponent(q));
+          if (ord && ord.id) {
+            await loadOrderBundle(ord.id, "detail");
+            return;
+          }
+          setStatus("error", "[NOTFOUND]", "No accession, order, or specimen found for '" + q + "'.");
+          render();
+        } catch (err) {
+          setStatus("error", "[" + err.code + "]", "Lookup failed for '" + q + "': " + err.message);
+          render();
+        }
+      }
+
+      async function handleSignOn(rawKey, rawOperator) {
+        var key = String(rawKey || "").trim();
+        var op = String(rawOperator || "").trim().toUpperCase() || "LABTECH";
+        if (!key) {
+          setStatus("error", "[VAL]", "LIS API key is required for X-API-Key sign on.");
+          var keyInput = document.getElementById("signon-key");
+          if (keyInput) {
+            keyInput.focus();
+          }
+          return;
+        }
+        try {
+          var data = await apiRequest("./v1/orders?limit=" + encodeURIComponent(String(state.filters.limit)), {}, key);
+          state.apiKey = key;
+          state.operator = op;
+          state.orders = Array.isArray(data.data) ? data.data : [];
+          state.totalOrders = Number(data.total || 0);
+          state.hasMore = Boolean(data.has_more);
+          state.nextCursor = data.next_cursor || null;
+          state.cursorStack = [null];
+          state.selectedOrderId = state.orders.length > 0 ? state.orders[0].id : "";
+          setStatus("ok", "[SIGNON]", "Signed on as " + op + ". " + state.totalOrders + " order(s) available.");
+          goToScreen("worklist");
+        } catch (err) {
+          state.apiKey = "";
+          setStatus("error", "[" + err.code + "]", "Sign on rejected: " + err.message);
+          var elKey = document.getElementById("signon-key");
+          if (elKey) {
+            elKey.focus();
+            elKey.select();
+          }
+        }
+      }
+
+      function handleSignOff() {
+        state.apiKey = "";
+        state.operator = "";
+        state.orders = [];
+        state.totalOrders = 0;
+        state.hasMore = false;
+        state.nextCursor = null;
+        state.cursorStack = [null];
+        state.selectedOrderId = "";
+        state.orderDetail = null;
+        state.patientDetail = null;
+        state.specimenDetail = null;
+        state.custodyLog = [];
+        state.orderResults = [];
+        state.catalogTests = [];
+        state.lastAlerts = [];
+        state.lookupDraft = "";
+        state.receiveDraft = {
+          specimen_id: "",
+          condition: "acceptable",
+          volume_ml: "",
+          rack: "",
+          box: "",
+          slot: "",
+          notes: ""
+        };
+        state.verifyDraft = { order_id: "", verified_by: "", comments: "" };
+        state.resultDraft = { test_code: "", value: "", instrument_id: "", notes: "" };
+        dom.cmdInput.value = "";
+        setStatus("ok", "[SIGNOFF]", "Sign off complete. Session cleared.");
+        goToScreen("signon", "#signon-key");
+      }
+
+      async function handleReceiveSpecimen(draft) {
+        if (!requireAuth()) {
+          return;
+        }
+        var sid = String(draft.specimen_id || "").trim();
+        var condition = String(draft.condition || "acceptable").trim();
+        var volRaw = String(draft.volume_ml || "").trim();
+        var rack = String(draft.rack || "").trim();
+        var box = String(draft.box || "").trim();
+        var slot = String(draft.slot || "").trim();
+        var notes = String(draft.notes || "").trim();
+
+        if (!sid) {
+          setStatus("error", "[VAL]", "Specimen ID is required to receive a specimen.");
+          return;
+        }
+        if (VALID_CONDITIONS.indexOf(condition) === -1) {
+          setStatus("error", "[VAL]", "Condition must be one of: " + VALID_CONDITIONS.join(", ") + ".");
+          return;
+        }
+        var body = { condition: condition, notes: notes };
+        if (volRaw !== "") {
+          var parsedVol = Number(volRaw);
+          if (!Number.isFinite(parsedVol) || parsedVol <= 0) {
+            setStatus("error", "[VAL]", "Volume (mL) must be a positive number.");
+            return;
+          }
+          body.volume_ml = parsedVol;
+        }
+        var locCount = (rack ? 1 : 0) + (box ? 1 : 0) + (slot ? 1 : 0);
+        if (locCount > 0 && locCount < 3) {
+          setStatus("error", "[VAL]", "Provide all three storage fields (rack, box, slot) or leave all blank for auto-slot.");
+          return;
+        }
+        if (locCount === 3) {
+          body.storage_location = { rack: rack, box: box, slot: slot };
+        }
+        try {
+          var spec = await apiRequest("./v1/specimens/" + encodeURIComponent(sid) + "/receive", {
+            method: "POST",
+            body: body
+          });
+          state.specimenDetail = spec;
+          if (spec && spec.order_id) {
+            state.selectedOrderId = spec.order_id;
+            await loadOrderBundle(spec.order_id, "receive");
+          }
+          setStatus(
+            "ok",
+            "[RCV]",
+            "Specimen " + spec.id + " received (" + spec.condition + ") at " + formatStorage(spec.storage_location) + "."
+          );
+          render();
+        } catch (err) {
+          setStatus("error", "[" + err.code + "]", err.message);
+          render();
+        }
+      }
+
+      async function handleEnterResult(draft) {
+        if (!requireAuth()) {
+          return;
+        }
+        if (!state.orderDetail) {
+          setStatus("error", "[VAL]", "Select or look up an order before entering results.");
+          return;
+        }
+        var code = String(draft.test_code || "").trim();
+        var rawVal = String(draft.value || "").trim();
+        if (!code) {
+          setStatus("error", "[VAL]", "Test code (LOINC or short name, e.g. 2823-3 or K) is required.");
+          return;
+        }
+        if (!rawVal) {
+          setStatus("error", "[VAL]", "Result value is required.");
+          return;
+        }
+        var parsedVal = /^-?\d+(\.\d+)?$/.test(rawVal) ? Number(rawVal) : rawVal;
+        var item = { test_code: code, value: parsedVal };
+        if (String(draft.notes || "").trim()) {
+          item.notes = String(draft.notes).trim();
+        }
+        var payload = { results: [item] };
+        if (String(draft.instrument_id || "").trim()) {
+          payload.instrument_id = String(draft.instrument_id).trim();
+        }
+        try {
+          var resp = await apiRequest("./v1/orders/" + encodeURIComponent(state.orderDetail.id) + "/results", {
+            method: "POST",
+            body: payload
+          });
+          state.lastAlerts = Array.isArray(resp.critical_alerts) ? resp.critical_alerts : [];
+          state.resultDraft.test_code = "";
+          state.resultDraft.value = "";
+          state.resultDraft.notes = "";
+          var ord = await apiRequest("./v1/orders/" + encodeURIComponent(state.orderDetail.id));
+          state.orderDetail = ord;
+          var resData = await apiRequest("./v1/orders/" + encodeURIComponent(state.orderDetail.id) + "/results");
+          state.orderResults = Array.isArray(resData.results) ? resData.results : [];
+          if (state.lastAlerts.length > 0) {
+            setStatus(
+              "error",
+              "[CRIT]",
+              "Saved result with " + state.lastAlerts.length + " CRITICAL PANIC alert(s)! Immediate read-back required."
+            );
+          } else {
+            setStatus("ok", "[SAVED]", "Result recorded for " + code + " on " + state.orderDetail.accession_number + ".");
+          }
+          render();
+        } catch (err) {
+          setStatus("error", "[" + err.code + "]", err.message);
+          render();
+        }
+      }
+
+      async function handleVerifyOrder(draft) {
+        if (!requireAuth()) {
+          return;
+        }
+        var oid = String(draft.order_id || "").trim();
+        if (!oid) {
+          setStatus("error", "[VAL]", "Order ID is required to verify results.");
+          return;
+        }
+        var body = {};
+        if (String(draft.verified_by || "").trim()) {
+          body.verified_by = String(draft.verified_by).trim();
+        }
+        if (String(draft.comments || "").trim()) {
+          body.comments = String(draft.comments).trim();
+        }
+        try {
+          var resp = await apiRequest("./v1/orders/" + encodeURIComponent(oid) + "/verify", {
+            method: "POST",
+            body: body
+          });
+          state.orderDetail = resp.order || state.orderDetail;
+          state.orderResults = Array.isArray(resp.results) ? resp.results : state.orderResults;
+          state.selectedOrderId = oid;
+          setStatus(
+            "ok",
+            "[FINAL]",
+            "Order " + state.orderDetail.accession_number + " verified FINAL by " + (state.orderDetail.verified_by || "system") + "."
+          );
+          render();
+        } catch (err) {
+          setStatus("error", "[" + err.code + "]", err.message);
+          render();
+        }
+      }
+
+      async function executeRowOption(order, optRaw) {
+        var opt = String(optRaw || "").trim().toUpperCase();
+        if (!opt) {
+          return;
+        }
+        if (state.mode === "5250") {
+          if (opt === "5" || opt === "D") {
+            await loadOrderBundle(order.id, "detail");
+          } else if (opt === "2" || opt === "R") {
+            await loadOrderBundle(order.id, "results");
+          } else if (opt === "3") {
+            state.receiveDraft.specimen_id = order.specimen_id || "";
+            await loadOrderBundle(order.id, "receive");
+          } else if (opt === "4" || opt === "V") {
+            state.verifyDraft.order_id = order.id;
+            await loadOrderBundle(order.id, "verify");
+          } else {
+            setStatus("error", "[CPF9898]", "Invalid 5250 option '" + opt + "'. Use 5=Display, 2=Results, 3=Receive, 4=Verify.");
+          }
+        } else {
+          if (opt === "S" || opt === "D") {
+            await loadOrderBundle(order.id, "detail");
+          } else if (opt === "R") {
+            await loadOrderBundle(order.id, "results");
+          } else if (opt === "C") {
+            state.receiveDraft.specimen_id = order.specimen_id || "";
+            await loadOrderBundle(order.id, "receive");
+          } else if (opt === "V") {
+            state.verifyDraft.order_id = order.id;
+            await loadOrderBundle(order.id, "verify");
+          } else {
+            setStatus("error", "[ISPP101]", "Invalid 3270 line command '" + opt + "'. Use S=Select, R=Results, C=Receive, V=Verify.");
+          }
+        }
+      }
+
+      async function handleAction(action) {
+        if (action === "switch_mode") {
+          switchMode(state.mode === "5250" ? "3270" : "5250");
+          return;
+        }
+        if (action === "help") {
+          goToScreen("help");
+          return;
+        }
+        if (action === "signoff") {
+          handleSignOff();
+          return;
+        }
+        if (action === "cancel") {
+          if (!state.apiKey) {
+            setStatus("ok", "[RDY]", "Cleared sign-on message.");
+            goToScreen("signon", "#signon-key");
+            return;
+          }
+          var back = state.screen === "worklist" ? "worklist" : (state.prevScreen || "worklist");
+          if (back === "signon") {
+            back = "worklist";
+          }
+          setStatus("ok", "[CAN]", "Returned to " + SCREEN_IDS[state.mode][back] + ".");
+          goToScreen(back);
+          return;
+        }
+        if (action === "exit") {
+          if (!state.apiKey) {
+            return;
+          }
+          if (state.screen === "worklist") {
+            handleSignOff();
+          } else {
+            await loadWorklist(false);
+          }
+          return;
+        }
+        if (!requireAuth()) {
+          return;
+        }
+        if (action === "worklist") {
+          await loadWorklist(false);
+        } else if (action === "lookup") {
+          goToScreen("lookup", "#lookup-input");
+        } else if (action === "refresh") {
+          if (state.screen === "worklist") {
+            await loadWorklist(false);
+          } else if (state.orderDetail && (state.screen === "detail" || state.screen === "results" || state.screen === "receive" || state.screen === "verify")) {
+            await loadOrderBundle(state.orderDetail.id, state.screen);
+          } else {
+            await loadWorklist(false);
+          }
+        } else if (action === "page_up") {
+          if (state.screen !== "worklist" || state.cursorStack.length <= 1) {
+            setStatus("warn", "[TOP]", "Already at the first page of worklist.");
+            return;
+          }
+          state.cursorStack.pop();
+          await loadWorklist(false);
+        } else if (action === "page_down") {
+          if (state.screen !== "worklist" || !state.hasMore || !state.nextCursor) {
+            setStatus("warn", "[BOT]", "Already at the bottom of worklist.");
+            return;
+          }
+          state.cursorStack.push(state.nextCursor);
+          await loadWorklist(false);
+        } else if (action === "results") {
+          if (state.orderDetail) {
+            await loadOrderBundle(state.orderDetail.id, "results");
+          } else if (state.selectedOrderId) {
+            await loadOrderBundle(state.selectedOrderId, "results");
+          } else {
+            setStatus("warn", "[SEL]", "Select an order first to view or enter results.");
+            goToScreen("lookup", "#lookup-input");
+          }
+        } else if (action === "receive") {
+          if (state.orderDetail && !state.receiveDraft.specimen_id) {
+            state.receiveDraft.specimen_id = state.orderDetail.specimen_id || "";
+          }
+          goToScreen("receive", "#rcv-spec-id");
+        } else if (action === "verify") {
+          if (state.orderDetail && !state.verifyDraft.order_id) {
+            state.verifyDraft.order_id = state.orderDetail.id || "";
+          }
+          goToScreen("verify", "#vfy-order-id");
+        }
+      }
+
+      async function handleCommand(raw) {
+        var cmd = String(raw || "").trim();
+        dom.cmdInput.value = "";
+        if (!cmd) {
+          return;
+        }
+        var upper = cmd.toUpperCase();
+        var parts = cmd.split(/\s+/);
+        var head = parts[0].toUpperCase();
+        var rest = parts.slice(1).join(" ");
+
+        if (upper === "3270" || upper === "MODE 3270") {
+          switchMode("3270");
+          return;
+        }
+        if (upper === "5250" || upper === "MODE 5250") {
+          switchMode("5250");
+          return;
+        }
+        if (head === "HELP" || head === "HLP" || cmd === "?") {
+          goToScreen("help");
+          return;
+        }
+        if (head === "SIGNOFF" || head === "LOGOFF" || head === "BYE") {
+          handleSignOff();
+          return;
+        }
+        if (!requireAuth()) {
+          return;
+        }
+        if (head === "WRK" || head === "WORK" || head === "LIST" || head === "WRKLAB") {
+          await loadWorklist(false);
+        } else if (head === "TOP") {
+          await loadWorklist(true);
+        } else if (head === "UP" || head === "PGUP" || head === "BACK") {
+          await handleAction("page_up");
+        } else if (head === "DOWN" || head === "PGDN" || head === "NEXT") {
+          await handleAction("page_down");
+        } else if (head === "RCV" || head === "RECEIVE") {
+          if (rest) {
+            state.receiveDraft.specimen_id = rest;
+          }
+          await handleAction("receive");
+        } else if (head === "RES" || head === "RSLT" || head === "RESULTS") {
+          if (rest) {
+            await loadOrderBundle(rest, "results");
+          } else {
+            await handleAction("results");
+          }
+        } else if (head === "VFY" || head === "VERIFY") {
+          if (rest) {
+            state.verifyDraft.order_id = rest;
+          }
+          await handleAction("verify");
+        } else if (head === "ACC" || head === "LOOKUP") {
+          if (rest) {
+            await lookupByQuery(rest);
+          } else {
+            goToScreen("lookup", "#lookup-input");
+          }
+        } else if (/^(ACC-|ord-|spec-)/i.test(cmd)) {
+          await lookupByQuery(cmd);
+        } else {
+          var code = state.mode === "3270" ? "[IKJ56500I]" : "[CPF0006]";
+          setStatus("error", code, "Unknown command '" + cmd + "'. Type HELP for commands.");
+        }
+      }
+
+      /* ---------------- Screen Renderers ---------------- */
+
+      function titleRow(title, subtitle) {
+        return el("div", { class: "screen-title-row" }, [
+          el("h1", { id: "active-screen-title", class: "screen-title", tabindex: "-1", text: title }),
+          el("span", { class: "screen-subtitle", text: subtitle })
+        ]);
+      }
+
+      function renderSignOn() {
+        var is3270 = state.mode === "3270";
+        var bannerText = is3270
+          ? "=== HALCYON z/OS 3270 TSO/CICS LIS LOGON ===\nAPPLID: HALCLIS   TERM: L3270A01   API: ./v1/*"
+          : " __  __ ___ _    _____   _____  _  _\n| || | /_\\ | |  / __\\ \\ / / _ \\| \\| |  IBM i 5250 LIS\n| __ |/ _ \\| |_| (__ \\ V / (_) | .` |  SUBSYSTEM: QINTER";
+
+        var opInput = el("input", {
+          type: "text",
+          id: "signon-operator",
+          name: "operator",
+          value: state.operator || "LABTECH",
+          maxlength: "20",
+          autocomplete: "username",
+          spellcheck: "false"
+        });
+        var keyInput = el("input", {
+          type: "password",
+          id: "signon-key",
+          name: "api_key",
+          autocomplete: "current-password",
+          placeholder: "lis_test_local",
+          required: true,
+          "aria-describedby": "signon-key-hint"
+        });
+
+        var form = el(
+          "form",
+          {
+            class: "signon-box",
+            novalidate: true,
+            onsubmit: function (e) {
+              e.preventDefault();
+              handleSignOn(keyInput.value, opInput.value);
+            }
+          },
+          [
+            el("pre", { class: "ascii-banner", "aria-hidden": "true", text: bannerText }),
+            el("div", { class: "field-grid" }, [
+              el("label", { class: "field-label", for: "signon-operator", text: is3270 ? "USERID" : "User" }),
+              opInput,
+              el("label", { class: "field-label", for: "signon-key", text: is3270 ? "API KEY" : "API Key (X-API-Key)" }),
+              keyInput,
+              el("span", {
+                class: "field-hint",
+                id: "signon-key-hint",
+                text: "Authenticates via ./v1/orders with X-API-Key (in-memory only, cleared on Sign Off). Local test key: lis_test_local."
+              })
+            ]),
+            el("div", { class: "form-actions" }, [
+              el("button", { type: "submit", class: "btn", text: is3270 ? "Logon (Enter)" : "Sign On (Enter)" }),
+              el("button", {
+                type: "button",
+                class: "btn",
+                text: "Switch to " + (is3270 ? "5250" : "3270"),
+                onclick: function () {
+                  switchMode(is3270 ? "5250" : "3270");
+                }
+              }),
+              el("button", {
+                type: "button",
+                class: "btn",
+                text: "Help",
+                onclick: function () {
+                  goToScreen("help");
+                }
+              })
+            ])
+          ]
+        );
+
+        return el("section", { "aria-labelledby": "active-screen-title" }, [
+          titleRow(
+            is3270 ? "TSO/CICS LIS LOGON" : "Sign On - Halcyon LIS",
+            is3270 ? "PANEL LISSIGN" : "DISPLAY SIGNON"
+          ),
+          form
+        ]);
+      }
+
+      function renderWorklist() {
+        var is3270 = state.mode === "3270";
+        var pageNum = state.cursorStack.length;
+        var statusSelect = el(
+          "select",
+          {
+            id: "flt-status",
+            onchange: function () {
+              state.filters.status = statusSelect.value;
+            }
+          },
+          VALID_STATUSES.map(function (st) {
+            return el("option", { value: st, selected: state.filters.status === st, text: st || "ALL" });
+          })
+        );
+        var prioSelect = el(
+          "select",
+          {
+            id: "flt-prio",
+            onchange: function () {
+              state.filters.priority = prioSelect.value;
+            }
+          },
+          VALID_PRIORITIES.map(function (pr) {
+            return el("option", { value: pr, selected: state.filters.priority === pr, text: pr || "ALL" });
+          })
+        );
+        var mrnInput = el("input", {
+          type: "text",
+          id: "flt-mrn",
+          value: state.filters.patient_mrn,
+          placeholder: "p018",
+          size: "8",
+          oninput: function () {
+            state.filters.patient_mrn = mrnInput.value;
+          }
+        });
+        var limitSelect = el(
+          "select",
+          {
+            id: "flt-limit",
+            onchange: function () {
+              state.filters.limit = Number(limitSelect.value) || 8;
+            }
+          },
+          [5, 8, 10, 25].map(function (n) {
+            return el("option", { value: String(n), selected: state.filters.limit === n, text: String(n) });
+          })
+        );
+
+        var filterForm = el(
+          "form",
+          {
+            class: "filter-bar",
+            onsubmit: function (e) {
+              e.preventDefault();
+              loadWorklist(true);
+            }
+          },
+          [
+            el("label", { for: "flt-status" }, ["Status:", statusSelect]),
+            el("label", { for: "flt-prio" }, ["Priority:", prioSelect]),
+            el("label", { for: "flt-mrn" }, ["MRN:", mrnInput]),
+            el("label", { for: "flt-limit" }, ["Rows:", limitSelect]),
+            el("button", { type: "submit", class: "btn", text: "Apply" }),
+            el("button", {
+              type: "button",
+              class: "btn",
+              text: "Reset",
+              onclick: function () {
+                state.filters.status = "";
+                state.filters.priority = "";
+                state.filters.patient_mrn = "";
+                loadWorklist(true);
+              }
+            })
+          ]
+        );
+
+        var legend = is3270
+          ? "Line commands:  S=Select Detail   R=Results   C=Receive Specimen   V=Verify Order"
+          : "Type options, press Enter:  5=Display Detail   2=Results   3=Receive Specimen   4=Verify Order";
+
+        var rows = state.orders.map(function (ord) {
+          var optInput = el("input", {
+            type: "text",
+            class: "opt-input",
+            maxlength: "2",
+            "aria-label": (is3270 ? "Line command for " : "Option for ") + ord.accession_number,
+            onkeydown: function (e) {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                if (optInput.value.trim()) {
+                  executeRowOption(ord, optInput.value);
+                } else {
+                  loadOrderBundle(ord.id, "detail");
+                }
+              }
+            }
+          });
+          var isSelected = ord.id === state.selectedOrderId;
+          var panelsText = Array.isArray(ord.panels) ? ord.panels.join(",") : "";
+          var prioBadge = ord.priority === "stat"
+            ? el("span", { class: "flag-badge flag-crit", text: "STAT" })
+            : ord.priority === "asap"
+              ? el("span", { class: "flag-badge flag-abn", text: "ASAP" })
+              : "routine";
+
+          return el("tr", { class: isSelected ? "selected-row" : "" }, [
+            el("td", {}, [optInput]),
+            el("td", {}, [
+              el("button", {
+                type: "button",
+                class: "btn-link",
+                text: ord.accession_number,
+                onclick: function () {
+                  loadOrderBundle(ord.id, "detail");
+                }
+              })
+            ]),
+            el("td", { text: ord.patient_mrn }),
+            el("td", { text: panelsText }),
+            el("td", {}, [prioBadge]),
+            el("td", { text: ord.status }),
+            el("td", { text: ord.specimen_status || "-" }),
+            el("td", { text: formatStamp(ord.ordered_at) }),
+            el("td", {}, [
+              el("span", { class: "row-actions" }, [
+                el("button", {
+                  type: "button",
+                  class: "row-act-btn",
+                  text: is3270 ? "S" : "5",
+                  title: "Order detail",
+                  "aria-label": "Detail " + ord.accession_number,
+                  onclick: function () {
+                    loadOrderBundle(ord.id, "detail");
+                  }
+                }),
+                el("button", {
+                  type: "button",
+                  class: "row-act-btn",
+                  text: is3270 ? "R" : "2",
+                  title: "Results",
+                  "aria-label": "Results " + ord.accession_number,
+                  onclick: function () {
+                    loadOrderBundle(ord.id, "results");
+                  }
+                }),
+                el("button", {
+                  type: "button",
+                  class: "row-act-btn",
+                  text: is3270 ? "C" : "3",
+                  title: "Receive specimen",
+                  "aria-label": "Receive " + ord.accession_number,
+                  onclick: function () {
+                    state.receiveDraft.specimen_id = ord.specimen_id || "";
+                    loadOrderBundle(ord.id, "receive");
+                  }
+                }),
+                el("button", {
+                  type: "button",
+                  class: "row-act-btn",
+                  text: is3270 ? "V" : "4",
+                  title: "Verify order",
+                  "aria-label": "Verify " + ord.accession_number,
+                  onclick: function () {
+                    state.verifyDraft.order_id = ord.id;
+                    loadOrderBundle(ord.id, "verify");
+                  }
+                })
+              ])
+            ])
+          ]);
+        });
+
+        if (rows.length === 0) {
+          rows.push(
+            el("tr", {}, [
+              el("td", { colspan: "9", text: "No orders matched the current filter." })
+            ])
+          );
+        }
+
+        var startIdx = state.totalOrders === 0 ? 0 : (pageNum - 1) * state.filters.limit + 1;
+        var endIdx = startIdx === 0 ? 0 : startIdx + state.orders.length - 1;
+
+        var pager = el("div", { class: "pager-row" }, [
+          el("span", { text: "Page " + pageNum + "  |  Rows " + startIdx + "-" + endIdx + " of " + state.totalOrders }),
+          el("div", { class: "row-actions" }, [
+            el("button", {
+              type: "button",
+              class: "btn",
+              disabled: state.cursorStack.length <= 1,
+              text: is3270 ? "PF7 Up" : "F7 PageUp",
+              onclick: function () {
+                handleAction("page_up");
+              }
+            }),
+            el("button", {
+              type: "button",
+              class: "btn",
+              disabled: !state.hasMore || !state.nextCursor,
+              text: is3270 ? "PF8 Down" : "F8 PageDn",
+              onclick: function () {
+                handleAction("page_down");
+              }
+            }),
+            el("span", { class: "more-indicator", text: state.hasMore ? "More..." : "Bottom" })
+          ])
+        ]);
+
+        return el("section", { "aria-labelledby": "active-screen-title" }, [
+          titleRow(
+            is3270 ? "LIS WORKLIST - ORDERS SUBFILE" : "Work with Lab Orders",
+            is3270 ? "PANEL LISWORK" : "DISPLAY WRKLAB"
+          ),
+          filterForm,
+          el("div", { class: "opt-legend", text: legend }),
+          el("div", { class: "table-wrap" }, [
+            el("table", {}, [
+              el("caption", { class: "sr-only", text: "Laboratory orders worklist" }),
+              el("thead", {}, [
+                el("tr", {}, [
+                  el("th", { scope: "col", text: is3270 ? "Sel" : "Opt" }),
+                  el("th", { scope: "col", text: "Accession" }),
+                  el("th", { scope: "col", text: "MRN" }),
+                  el("th", { scope: "col", text: "Panels" }),
+                  el("th", { scope: "col", text: "Priority" }),
+                  el("th", { scope: "col", text: "Order Status" }),
+                  el("th", { scope: "col", text: "Specimen" }),
+                  el("th", { scope: "col", text: "Ordered" }),
+                  el("th", { scope: "col", text: "Act" })
+                ])
+              ]),
+              el("tbody", {}, rows)
+            ])
+          ]),
+          pager
+        ]);
+      }
+
+      function renderLookup() {
+        var is3270 = state.mode === "3270";
+        var qInput = el("input", {
+          type: "text",
+          id: "lookup-input",
+          value: state.lookupDraft,
+          placeholder: "ACC-2026-000016",
+          spellcheck: "false",
+          oninput: function () {
+            state.lookupDraft = qInput.value;
+          }
+        });
+
+        var form = el(
+          "form",
+          {
+            class: "signon-box",
+            onsubmit: function (e) {
+              e.preventDefault();
+              lookupByQuery(qInput.value);
+            }
+          },
+          [
+            el("div", { class: "field-grid" }, [
+              el("label", { class: "field-label", for: "lookup-input", text: "Accession / Order / Spec" }),
+              qInput,
+              el("span", {
+                class: "field-hint",
+                text: "Supports accession (ACC-YYYY-NNNNNN via ./v1/specimens?accession_number=...), order ID (ord-...), or specimen ID (spec-...)."
+              })
+            ]),
+            el("div", { class: "form-actions" }, [
+              el("button", { type: "submit", class: "btn", text: "Lookup (Enter)" }),
+              el("button", {
+                type: "button",
+                class: "btn",
+                text: "Back to Worklist",
+                onclick: function () {
+                  loadWorklist(false);
+                }
+              })
+            ])
+          ]
+        );
+
+        return el("section", { "aria-labelledby": "active-screen-title" }, [
+          titleRow(
+            is3270 ? "LOOKUP ACCESSION / ORDER" : "Display Accession Lookup",
+            is3270 ? "PANEL LISACCN" : "DISPLAY DSPACCN"
+          ),
+          form
+        ]);
+      }
+
+      function kvPairs(pairs) {
+        var nodes = [];
+        for (var i = 0; i < pairs.length; i++) {
+          nodes.push(el("dt", { text: pairs[i][0] }));
+          nodes.push(el("dd", { text: pairs[i][1] === null || pairs[i][1] === undefined || pairs[i][1] === "" ? "-" : String(pairs[i][1]) }));
+        }
+        return el("dl", { class: "kv-list" }, nodes);
+      }
+
+      function renderDetail() {
+        var is3270 = state.mode === "3270";
+        var ord = state.orderDetail;
+        if (!ord) {
+          return el("section", { "aria-labelledby": "active-screen-title" }, [
+            titleRow("Order Detail", is3270 ? "PANEL LISORD" : "DISPLAY DSPORD"),
+            el("p", { text: "No order selected. Use Worklist or Lookup Accession." })
+          ]);
+        }
+        var pat = state.patientDetail;
+        var spec = state.specimenDetail;
+
+        var orderBox = el("div", { class: "box" }, [
+          el("h2", { class: "box-title", text: "Requisition / Order" }),
+          kvPairs([
+            ["Accession", ord.accession_number],
+            ["Order ID", ord.id],
+            ["Placer #", ord.placer_order_number],
+            ["Status", ord.status],
+            ["Priority", ord.priority],
+            ["Panels", (ord.panels || []).join(", ")],
+            ["LOINC", (ord.panel_codes || []).join(", ")],
+            ["ICD-10", (ord.icd10_codes || []).join(", ")],
+            ["Provider", ord.ordering_provider_id],
+            ["Facility", ord.facility_id],
+            ["Ordered", formatStamp(ord.ordered_at)],
+            ["Received", formatStamp(ord.received_at)],
+            ["Verified", ord.verified_at ? formatStamp(ord.verified_at) + " (" + (ord.verified_by || "-") + ")" : "-"],
+            ["Results", String(state.orderResults.length) + " analyte(s)"]
+          ])
+        ]);
+
+        var patPairs = [["MRN", ord.patient_mrn]];
+        if (pat) {
+          patPairs.push(["Name", pat.display_name]);
+          patPairs.push(["DOB", pat.date_of_birth]);
+          patPairs.push(["Sex", pat.sex]);
+          patPairs.push(["Facility", pat.facility_id]);
+        }
+        var specPairs = spec
+          ? [
+              ["Specimen ID", spec.id],
+              ["Barcode", spec.barcode],
+              ["Type", spec.specimen_type],
+              ["Container", spec.container],
+              ["Status", spec.status],
+              ["Condition", spec.condition],
+              ["Volume (mL)", spec.volume_ml],
+              ["Storage", formatStorage(spec.storage_location)],
+              ["Rejected", spec.rejection_reason || "-"]
+            ]
+          : [["Specimen ID", ord.specimen_id || "-"]];
+
+        var rightBox = el("div", { class: "box" }, [
+          el("h2", { class: "box-title", text: "Patient & Specimen" }),
+          kvPairs(patPairs.concat(specPairs))
+        ]);
+
+        var custodyRows = state.custodyLog.map(function (ev) {
+          return el("tr", {}, [
+            el("td", { text: ev.action }),
+            el("td", { text: ev.actor }),
+            el("td", { text: formatStamp(ev.timestamp) }),
+            el("td", { text: ev.location }),
+            el("td", { text: ev.notes || "-" })
+          ]);
+        });
+        if (custodyRows.length === 0) {
+          custodyRows.push(el("tr", {}, [el("td", { colspan: "5", text: "No custody entries recorded." })]));
+        }
+
+        var actions = el("div", { class: "form-actions" }, [
+          el("button", {
+            type: "button",
+            class: "btn",
+            text: is3270 ? "PF4 Results" : "F11 Results",
+            onclick: function () {
+              handleAction("results");
+            }
+          }),
+          el("button", {
+            type: "button",
+            class: "btn btn-warn",
+            text: is3270 ? "PF5 Receive Specimen" : "F10 Receive Specimen",
+            onclick: function () {
+              state.receiveDraft.specimen_id = ord.specimen_id || "";
+              goToScreen("receive", "#rcv-spec-id");
+            }
+          }),
+          el("button", {
+            type: "button",
+            class: "btn",
+            text: is3270 ? "PF6 Verify Order" : "F9 Verify Order",
+            onclick: function () {
+              state.verifyDraft.order_id = ord.id;
+              goToScreen("verify", "#vfy-order-id");
+            }
+          }),
+          el("button", {
+            type: "button",
+            class: "btn",
+            text: "Back to Worklist",
+            onclick: function () {
+              loadWorklist(false);
+            }
+          })
+        ]);
+
+        return el("section", { "aria-labelledby": "active-screen-title" }, [
+          titleRow(
+            (is3270 ? "ORDER DETAIL - " : "Display Order Detail - ") + ord.accession_number,
+            is3270 ? "PANEL LISORD" : "DISPLAY DSPORD"
+          ),
+          el("div", { class: "detail-grid" }, [orderBox, rightBox]),
+          el("div", { class: "box" }, [
+            el("h2", { class: "box-title", text: "Specimen Chain of Custody" }),
+            el("div", { class: "table-wrap" }, [
+              el("table", {}, [
+                el("caption", { class: "sr-only", text: "Chain of custody audit log" }),
+                el("thead", {}, [
+                  el("tr", {}, [
+                    el("th", { scope: "col", text: "Action" }),
+                    el("th", { scope: "col", text: "Actor" }),
+                    el("th", { scope: "col", text: "Timestamp" }),
+                    el("th", { scope: "col", text: "Location" }),
+                    el("th", { scope: "col", text: "Notes" })
+                  ])
+                ]),
+                el("tbody", {}, custodyRows)
+              ])
+            ])
+          ]),
+          actions
+        ]);
+      }
+
+      function renderResults() {
+        var is3270 = state.mode === "3270";
+        var ord = state.orderDetail;
+        if (!ord) {
+          return el("section", { "aria-labelledby": "active-screen-title" }, [
+            titleRow("Results", is3270 ? "PANEL LISRSLT" : "DISPLAY DSPRSLT"),
+            el("p", { text: "No order selected. Use Worklist or Lookup Accession first." })
+          ]);
+        }
+
+        var critItems = state.orderResults.filter(function (r) {
+          return r.is_critical || r.abnormal_flag === "HH" || r.abnormal_flag === "LL";
+        });
+
+        var resultRows = state.orderResults.map(function (r) {
+          var isCrit = Boolean(r.is_critical || r.abnormal_flag === "HH" || r.abnormal_flag === "LL");
+          return el("tr", { class: isCrit ? "crit-row" : "" }, [
+            el("td", { text: r.test_code }),
+            el("td", { text: r.short_name || r.test_name }),
+            el("td", { text: String(r.value) }),
+            el("td", { text: r.units || "-" }),
+            el("td", { text: r.reference_range || "-" }),
+            el("td", {}, [makeFlagBadge(r.abnormal_flag, isCrit, r.delta_flag, r.delta_percent)]),
+            el("td", { text: r.status }),
+            el("td", { text: r.instrument_id || "-" })
+          ]);
+        });
+        if (resultRows.length === 0) {
+          resultRows.push(el("tr", {}, [el("td", { colspan: "8", text: "No results posted for this order yet." })]));
+        }
+
+        var dataList = el(
+          "datalist",
+          { id: "loinc-list" },
+          state.catalogTests.map(function (t) {
+            return el("option", { value: t.code, label: t.short_name + " - " + t.name });
+          })
+        );
+
+        var codeInput = el("input", {
+          type: "text",
+          id: "res-code",
+          list: "loinc-list",
+          value: state.resultDraft.test_code,
+          placeholder: "2823-3 or K",
+          spellcheck: "false",
+          oninput: function () {
+            state.resultDraft.test_code = codeInput.value;
+          }
+        });
+        var valInput = el("input", {
+          type: "text",
+          id: "res-val",
+          value: state.resultDraft.value,
+          placeholder: "4.2",
+          spellcheck: "false",
+          oninput: function () {
+            state.resultDraft.value = valInput.value;
+          }
+        });
+        var instInput = el("input", {
+          type: "text",
+          id: "res-inst",
+          value: state.resultDraft.instrument_id,
+          placeholder: "inst-roche-c503",
+          spellcheck: "false",
+          oninput: function () {
+            state.resultDraft.instrument_id = instInput.value;
+          }
+        });
+        var notesInput = el("input", {
+          type: "text",
+          id: "res-notes",
+          value: state.resultDraft.notes,
+          placeholder: "Optional comment",
+          oninput: function () {
+            state.resultDraft.notes = notesInput.value;
+          }
+        });
+
+        var entryForm = el(
+          "form",
+          {
+            class: "box",
+            onsubmit: function (e) {
+              e.preventDefault();
+              handleEnterResult(state.resultDraft);
+            }
+          },
+          [
+            el("h2", { class: "box-title", text: "Post Analyte Result (POST ./v1/orders/" + ord.id + "/results)" }),
+            dataList,
+            el("div", { class: "field-grid" }, [
+              el("label", { class: "field-label", for: "res-code", text: "Test Code / Short" }),
+              codeInput,
+              el("label", { class: "field-label", for: "res-val", text: "Measured Value" }),
+              valInput,
+              el("label", { class: "field-label", for: "res-inst", text: "Instrument ID" }),
+              instInput,
+              el("label", { class: "field-label", for: "res-notes", text: "Notes" }),
+              notesInput
+            ]),
+            el("div", { class: "form-actions" }, [
+              el("button", { type: "submit", class: "btn", text: "Post Result" }),
+              el("button", {
+                type: "button",
+                class: "btn btn-warn",
+                text: is3270 ? "PF6 Verify Order" : "F9 Verify Order",
+                onclick: function () {
+                  state.verifyDraft.order_id = ord.id;
+                  goToScreen("verify", "#vfy-order-id");
+                }
+              }),
+              el("button", {
+                type: "button",
+                class: "btn",
+                text: "Order Detail",
+                onclick: function () {
+                  goToScreen("detail");
+                }
+              })
+            ])
+          ]
+        );
+
+        var children = [
+          titleRow(
+            (is3270 ? "RESULTS ENTRY - " : "Lab Results - ") + ord.accession_number + " (" + ord.status + ")",
+            is3270 ? "PANEL LISRSLT" : "DISPLAY DSPRSLT"
+          )
+        ];
+        if (critItems.length > 0) {
+          children.push(
+            el("div", {
+              class: "alert-banner",
+              role: "alert",
+              text: "CRITICAL PANIC VALUES PRESENT (" + critItems.map(function (c) { return c.short_name + "=" + c.value; }).join(", ") + ")"
+            })
+          );
+        }
+        children.push(
+          el("div", { class: "table-wrap" }, [
+            el("table", {}, [
+              el("caption", { class: "sr-only", text: "Analyte results for " + ord.accession_number }),
+              el("thead", {}, [
+                el("tr", {}, [
+                  el("th", { scope: "col", text: "LOINC" }),
+                  el("th", { scope: "col", text: "Analyte" }),
+                  el("th", { scope: "col", text: "Value" }),
+                  el("th", { scope: "col", text: "Units" }),
+                  el("th", { scope: "col", text: "Ref Range" }),
+                  el("th", { scope: "col", text: "Flag" }),
+                  el("th", { scope: "col", text: "Status" }),
+                  el("th", { scope: "col", text: "Instrument" })
+                ])
+              ]),
+              el("tbody", {}, resultRows)
+            ])
+          ])
+        );
+        if (ord.status !== "cancelled") {
+          children.push(entryForm);
+        } else {
+          children.push(el("p", { class: "mono-note", text: "Order is cancelled; result entry is locked." }));
+        }
+        return el("section", { "aria-labelledby": "active-screen-title" }, children);
+      }
+
+      function renderReceive() {
+        var is3270 = state.mode === "3270";
+        var sidInput = el("input", {
+          type: "text",
+          id: "rcv-spec-id",
+          value: state.receiveDraft.specimen_id,
+          placeholder: "spec-...",
+          spellcheck: "false",
+          oninput: function () {
+            state.receiveDraft.specimen_id = sidInput.value;
+          }
+        });
+        var condSelect = el(
+          "select",
+          {
+            id: "rcv-cond",
+            onchange: function () {
+              state.receiveDraft.condition = condSelect.value;
+            }
+          },
+          VALID_CONDITIONS.map(function (c) {
+            return el("option", { value: c, selected: state.receiveDraft.condition === c, text: c });
+          })
+        );
+        var volInput = el("input", {
+          type: "text",
+          id: "rcv-vol",
+          value: state.receiveDraft.volume_ml,
+          placeholder: "4.5",
+          oninput: function () {
+            state.receiveDraft.volume_ml = volInput.value;
+          }
+        });
+        var rackInput = el("input", {
+          type: "text",
+          id: "rcv-rack",
+          value: state.receiveDraft.rack,
+          placeholder: "R-01",
+          size: "6",
+          oninput: function () {
+            state.receiveDraft.rack = rackInput.value;
+          }
+        });
+        var boxInput = el("input", {
+          type: "text",
+          id: "rcv-box",
+          value: state.receiveDraft.box,
+          placeholder: "B-01",
+          size: "6",
+          oninput: function () {
+            state.receiveDraft.box = boxInput.value;
+          }
+        });
+        var slotInput = el("input", {
+          type: "text",
+          id: "rcv-slot",
+          value: state.receiveDraft.slot,
+          placeholder: "A1",
+          size: "6",
+          oninput: function () {
+            state.receiveDraft.slot = slotInput.value;
+          }
+        });
+        var notesInput = el("input", {
+          type: "text",
+          id: "rcv-notes",
+          value: state.receiveDraft.notes,
+          placeholder: "Accessioned at bench 2",
+          oninput: function () {
+            state.receiveDraft.notes = notesInput.value;
+          }
+        });
+
+        var form = el(
+          "form",
+          {
+            class: "signon-box",
+            onsubmit: function (e) {
+              e.preventDefault();
+              handleReceiveSpecimen(state.receiveDraft);
+            }
+          },
+          [
+            el("div", { class: "field-grid" }, [
+              el("label", { class: "field-label", for: "rcv-spec-id", text: "Specimen ID" }),
+              sidInput,
+              el("label", { class: "field-label", for: "rcv-cond", text: "Condition" }),
+              condSelect,
+              el("label", { class: "field-label", for: "rcv-vol", text: "Volume (mL)" }),
+              volInput,
+              el("label", { class: "field-label", for: "rcv-rack", text: "Storage (Rack/Box/Slot)" }),
+              el("div", { class: "row-actions" }, [rackInput, boxInput, slotInput]),
+              el("label", { class: "field-label", for: "rcv-notes", text: "Notes" }),
+              notesInput,
+              el("span", {
+                class: "field-hint",
+                text: "Calls POST ./v1/specimens/{id}/receive. Leave storage fields blank for automatic slot assignment."
+              })
+            ]),
+            el("div", { class: "form-actions" }, [
+              el("button", { type: "submit", class: "btn btn-warn", text: "Receive Specimen" }),
+              el("button", {
+                type: "button",
+                class: "btn",
+                text: "Order Detail",
+                disabled: !state.orderDetail,
+                onclick: function () {
+                  goToScreen("detail");
+                }
+              }),
+              el("button", {
+                type: "button",
+                class: "btn",
+                text: "Worklist",
+                onclick: function () {
+                  loadWorklist(false);
+                }
+              })
+            ])
+          ]
+        );
+
+        var children = [
+          titleRow(
+            is3270 ? "SPECIMEN ACCESSION / RECEIVE" : "Receive Specimen",
+            is3270 ? "PANEL LISRCV" : "DISPLAY RCVSPEC"
+          ),
+          form
+        ];
+        if (state.specimenDetail) {
+          children.push(
+            el("div", { class: "box" }, [
+              el("h2", { class: "box-title", text: "Current Specimen State" }),
+              kvPairs([
+                ["Specimen ID", state.specimenDetail.id],
+                ["Accession", state.specimenDetail.accession_number],
+                ["Barcode", state.specimenDetail.barcode],
+                ["Status", state.specimenDetail.status],
+                ["Condition", state.specimenDetail.condition],
+                ["Storage", formatStorage(state.specimenDetail.storage_location)],
+                ["Received At", formatStamp(state.specimenDetail.received_at)]
+              ])
+            ])
+          );
+        }
+        return el("section", { "aria-labelledby": "active-screen-title" }, children);
+      }
+
+      function renderVerify() {
+        var is3270 = state.mode === "3270";
+        var oidInput = el("input", {
+          type: "text",
+          id: "vfy-order-id",
+          value: state.verifyDraft.order_id,
+          placeholder: "ord-...",
+          spellcheck: "false",
+          oninput: function () {
+            state.verifyDraft.order_id = oidInput.value;
+          }
+        });
+        var byInput = el("input", {
+          type: "text",
+          id: "vfy-by",
+          value: state.verifyDraft.verified_by,
+          placeholder: "p035",
+          spellcheck: "false",
+          oninput: function () {
+            state.verifyDraft.verified_by = byInput.value;
+          }
+        });
+        var comInput = el("input", {
+          type: "text",
+          id: "vfy-comments",
+          value: state.verifyDraft.comments,
+          placeholder: "Reviewed and released final",
+          oninput: function () {
+            state.verifyDraft.comments = comInput.value;
+          }
+        });
+
+        var form = el(
+          "form",
+          {
+            class: "signon-box",
+            onsubmit: function (e) {
+              e.preventDefault();
+              handleVerifyOrder(state.verifyDraft);
+            }
+          },
+          [
+            el("div", { class: "field-grid" }, [
+              el("label", { class: "field-label", for: "vfy-order-id", text: "Order ID" }),
+              oidInput,
+              el("label", { class: "field-label", for: "vfy-by", text: "Verified By" }),
+              byInput,
+              el("label", { class: "field-label", for: "vfy-comments", text: "Comments" }),
+              comInput,
+              el("span", {
+                class: "field-hint",
+                text: "Calls POST ./v1/orders/{id}/verify. Requires at least one posted result on a non-cancelled order."
+              })
+            ]),
+            el("div", { class: "form-actions" }, [
+              el("button", { type: "submit", class: "btn btn-warn", text: "Verify & Release Final" }),
+              el("button", {
+                type: "button",
+                class: "btn",
+                text: "Results",
+                disabled: !state.orderDetail,
+                onclick: function () {
+                  handleAction("results");
+                }
+              }),
+              el("button", {
+                type: "button",
+                class: "btn",
+                text: "Worklist",
+                onclick: function () {
+                  loadWorklist(false);
+                }
+              })
+            ])
+          ]
+        );
+
+        var children = [
+          titleRow(
+            is3270 ? "VERIFY & RELEASE FINAL RESULTS" : "Verify Order Results",
+            is3270 ? "PANEL LISVFY" : "DISPLAY VRFYORD"
+          ),
+          form
+        ];
+        if (state.orderDetail) {
+          children.push(
+            el("div", { class: "box" }, [
+              el("h2", { class: "box-title", text: "Selected Order Snapshot" }),
+              kvPairs([
+                ["Accession", state.orderDetail.accession_number],
+                ["Order ID", state.orderDetail.id],
+                ["Status", state.orderDetail.status],
+                ["Result Count", String(state.orderResults.length)],
+                ["Verified By", state.orderDetail.verified_by || "-"],
+                ["Verified At", formatStamp(state.orderDetail.verified_at)]
+              ])
+            ])
+          );
+        }
+        return el("section", { "aria-labelledby": "active-screen-title" }, children);
+      }
+
+      function renderHelp() {
+        var defs5250 = FKEY_DEFS["5250"].map(function (d) {
+          return el("tr", {}, [el("td", { text: d.key }), el("td", { text: d.label })]);
+        });
+        var defs3270 = FKEY_DEFS["3270"].map(function (d) {
+          return el("tr", {}, [el("td", { text: d.disp || d.key }), el("td", { text: d.label })]);
+        });
+        return el("section", { "aria-labelledby": "active-screen-title" }, [
+          titleRow("Keyboard & Command Help", "ACTIVE MODE: " + state.mode),
+          el("div", { class: "help-grid" }, [
+            el("div", { class: "box" }, [
+              el("h2", { class: "box-title", text: "5250 Function Keys (IBM i)" }),
+              el("table", {}, [el("tbody", {}, defs5250)])
+            ]),
+            el("div", { class: "box" }, [
+              el("h2", { class: "box-title", text: "3270 PF Keys (z/OS)" }),
+              el("table", {}, [el("tbody", {}, defs3270)])
+            ]),
+            el("div", { class: "box" }, [
+              el("h2", { class: "box-title", text: "Command Line & API" }),
+              kvPairs([
+                ["WRK", "Open worklist (./v1/orders)"],
+                ["ACC-2026-...", "Lookup accession"],
+                ["RES / RSLT", "Results screen"],
+                ["RCV", "Receive specimen screen"],
+                ["VFY", "Verify order screen"],
+                ["MODE 3270 / 5250", "Switch terminal layout"],
+                ["TOP / UP / DOWN", "Page worklist"],
+                ["SIGNOFF", "Clear API key and return"]
+              ])
+            ])
+          ]),
+          el("div", { class: "form-actions" }, [
+            el("button", {
+              type: "button",
+              class: "btn",
+              text: "Return (Esc)",
+              onclick: function () {
+                handleAction("cancel");
+              }
+            })
+          ])
+        ]);
+      }
+
+      function render() {
+        syncChrome();
+        var node;
+        if (state.screen === "signon") {
+          node = renderSignOn();
+        } else if (state.screen === "worklist") {
+          node = renderWorklist();
+        } else if (state.screen === "lookup") {
+          node = renderLookup();
+        } else if (state.screen === "detail") {
+          node = renderDetail();
+        } else if (state.screen === "results") {
+          node = renderResults();
+        } else if (state.screen === "receive") {
+          node = renderReceive();
+        } else if (state.screen === "verify") {
+          node = renderVerify();
+        } else {
+          node = renderHelp();
+        }
+        dom.screenRoot.replaceChildren(node);
+      }
+
+      /* ---------------- Event Wiring ---------------- */
+
+      dom.btn5250.addEventListener("click", function () {
+        switchMode("5250");
+      });
+      dom.btn3270.addEventListener("click", function () {
+        switchMode("3270");
+      });
+      dom.cmdForm.addEventListener("submit", function (e) {
+        e.preventDefault();
+        handleCommand(dom.cmdInput.value);
+      });
+      dom.btn3270Enter.addEventListener("click", function () {
+        if (dom.cmdInput.value.trim()) {
+          handleCommand(dom.cmdInput.value);
+        } else {
+          var activeForm = dom.screenRoot.querySelector("form");
+          if (activeForm && typeof activeForm.requestSubmit === "function") {
+            activeForm.requestSubmit();
+          }
+        }
+      });
+      dom.btn3270Clear.addEventListener("click", function () {
+        handleAction("refresh");
+      });
+      dom.btn3270Pa1.addEventListener("click", function () {
+        handleAction("cancel");
+      });
+      dom.btn3270Pa2.addEventListener("click", function () {
+        handleAction("worklist");
+      });
+
+      document.addEventListener("keydown", function (e) {
+        if (e.altKey || e.ctrlKey || e.metaKey) {
+          return;
+        }
+        var key = e.key;
+        if (key === "Escape") {
+          e.preventDefault();
+          handleAction("cancel");
+          return;
+        }
+        if (key === "PageUp") {
+          if (state.screen === "worklist") {
+            e.preventDefault();
+            handleAction("page_up");
+          }
+          return;
+        }
+        if (key === "PageDown") {
+          if (state.screen === "worklist") {
+            e.preventDefault();
+            handleAction("page_down");
+          }
+          return;
+        }
+        if (/^F([1-9]|1[0-2])$/.test(key)) {
+          var defs = FKEY_DEFS[state.mode];
+          for (var i = 0; i < defs.length; i++) {
+            if (defs[i].key === key) {
+              e.preventDefault();
+              if (!isFKeyDisabled(defs[i].action)) {
+                handleAction(defs[i].action);
+              }
+              return;
+            }
+          }
+        }
+      });
+
+      updateClock();
+      window.setInterval(updateClock, 1000);
+      render();
+      var initialKey = document.getElementById("signon-key");
+      if (initialKey && typeof initialKey.focus === "function") {
+        initialKey.focus();
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Application desktop · Emulators</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root { font: 16px "Segoe UI", "Liberation Sans", sans-serif; color: #172f45; background: #e9eef5; }
+    * { box-sizing: border-box; }
+    body { margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+    header { background: #182f47; color: white; display: flex; align-items: center; gap: 14px;
+             padding: 0 16px; min-height: 42px; font-size: 14px; }
+    header a { color: white; text-decoration: none; display: inline-flex; align-items: center; gap: 9px; }
+    header a:hover { text-decoration: underline; }
+    header a:last-child { margin-left: auto; color: #c9d9e9; }
+    header strong { border-left: 1px solid #7c93ad; padding-left: 14px; white-space: nowrap; overflow: hidden;
+                    text-overflow: ellipsis; }
+    a:focus-visible { outline: 3px solid #ec9a29; outline-offset: 2px; }
+    main { margin: auto; width: min(680px, 100%); padding: 30px 20px; }
+    h1 { font-size: clamp(26px, 5vw, 36px); letter-spacing: -1px; margin: 0; font-weight: 600; }
+    p { line-height: 1.5; color: #435d77; margin: 6px 0 22px; }
+    nav { background: white; border: 1px solid #c3d0df; border-radius: 9px; }
+    nav a { display: flex; align-items: center; gap: 18px; padding: 17px 22px; text-decoration: none;
+            color: inherit; scroll-margin: 6px; }
+    nav a + a { border-top: 1px solid #dce4ee; }
+    nav a:hover, nav a:focus-visible { background: #eef6ff; color: #154d9f; }
+    nav svg { width: 56px; height: 42px; flex: none; }
+    nav b { display: block; font-size: 18px; font-weight: 600; margin-bottom: 3px; }
+    nav small { color: #435d77; font-size: 14px; }
+    kbd { margin-left: auto; font: 14px Consolas, monospace; text-align: center; min-width: 28px;
+          background: #f4f7fa; border: 1px solid #bdcbdb; border-bottom-width: 2px; border-radius: 5px; padding: 4px; }
+    iframe { flex: 1; border: none; width: 100%; min-height: 0; background: white; }
+    @media (max-width: 520px) {
+      header { gap: 9px; padding: 0 10px; }
+      header strong { padding-left: 9px; }
+      header a:last-child { display: none; }
+      main { padding: 22px 12px; }
+      nav a { padding: 14px 10px; gap: 10px; }
+      nav b { font-size: 16px; }
+      nav svg { width: 44px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="#home" id="switch" aria-label="Applications">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="#98caff">
+        <path d="M0 0h7v7H0zM9 0h7v7H9zM0 9h7v7H0zM9 9h7v7H9z"/>
+      </svg>Applications
+    </a>
+    <strong id="title">Local desktop</strong>
+    <a href="./ui" target="_blank" rel="noopener">Workbench ↗</a>
+  </header>
+  <main>
+    <h1>Choose an application</h1>
+    <p id="hint">Click a row or press its number. Switch applications from the top bar.</p>
+    <nav aria-label="Desktop applications"></nav>
+  </main>
+  <script>
+    const enabled = __PROVIDERS__;
+    if (new URLSearchParams(location.search).has('kiosk')) document.querySelector('header a:last-child').remove();
+    const screens = [
+      ['drake', 'Drake Tax', 'Individual returns, W-2 entry and diagnostics', '#2352a4',
+       '<path d="M10 11h36M10 18h19M10 25h19M10 32h19M35 26l4 4 7-9"/>'],
+      ['cch', 'CCH Axcess Tax', 'Return manager and tax worksheets', '#08736f',
+       '<path d="M9 10h38M9 17h38M9 24h38M9 31h38M21 10v21M36 10v21"/>'],
+      ['lis', 'AS/400 · IBM i', 'Laboratory information system · 5250', '#083b2f',
+       '<path stroke="#83f8af" d="M8 10h39M8 17h16M28 17h12M8 24l5 4-5 4M17 32h10"/>', '5250'],
+      ['lis', 'Mainframe · z/OS', 'Laboratory information system · 3270', '#122843',
+       '<path stroke="#79d8ff" d="M9 10h14M27 10h19M9 17h14M27 17h19M9 24h14M27 24h19M9 32h38"/>', '3270'],
+      ['bloomberg', 'Bloomberg Terminal', 'Security lookup, price history and watchlists', '#161c25',
+       '<path stroke="#ffb537" d="M8 11h41M8 32l10-12 8 7 8-12 6 5 8-5"/>']
+    ];
+    const main = document.querySelector('main');
+    const title = document.getElementById('title');
+    const apps = new Map();
+    for (const [i, [name, label, caption, color, shape, mode]] of screens.entries()) {
+      if (!enabled.includes(name)) continue;
+      const id = mode || name;
+      const link = document.createElement('a');
+      link.href = '#' + id;
+      link.dataset.key = i + 1;
+      link.innerHTML = '<svg viewBox="0 0 56 42" aria-hidden="true"><rect width="56" height="42" rx="4" fill="' +
+        color + '"/><g stroke="white" fill="none" stroke-width="2.4">' + shape + '</g></svg>' +
+        '<span><b>' + label + '</b><small>' + caption + '</small></span><kbd>' + (i+1) + '</kbd>';
+      document.querySelector('nav').append(link);
+      // The LIS can switch terminal modes in place while a session is open.
+      const captionInSession = mode ? 'Laboratory information system' : label;
+      apps.set(id, { label: captionInSession, link, url: '../' + name + '/ui' + (mode ? '?mode=' + mode : '') });
+    }
+    if (!apps.size) {
+      document.querySelector('h1').textContent = 'No desktop applications loaded';
+      document.getElementById('hint').textContent = 'Start the gateway with uv run emulators serve --profile desktop';
+      document.querySelector('nav').hidden = true;
+    }
+    function show() {
+      const app = apps.get(location.hash.slice(1));
+      main.hidden = Boolean(app);
+      title.textContent = app ? app.label : 'Local desktop';
+      document.title = title.textContent + ' · Emulators';
+      for (const frame of document.querySelectorAll('iframe')) frame.hidden = true;
+      if (!app) return;
+      if (!app.frame) {
+        app.frame = document.createElement('iframe');
+        app.frame.title = app.label;
+        app.frame.src = app.url;
+        document.body.append(app.frame);
+      }
+      app.frame.hidden = false;
+      app.frame.focus();
+    }
+    addEventListener('keydown', e => {
+      if (main.hidden || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+      for (const {link} of apps.values()) if (link.dataset.key === e.key) link.click();
+    });
+    addEventListener('hashchange', show);
+    show();
+  </script>
+</body>
+</html>

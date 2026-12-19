@@ -46,6 +46,16 @@ uv run emulators serve --profile storage,logistics
 uv run emulators serve --providers @healthcare,sftp --seed-mode minimal
 ```
 
+For UI automation, run `uv run emulators serve --profile desktop --no-provider-ports`
+and open the [application launcher](http://127.0.0.1:44080/_emulator/desktop). It includes
+Drake, CCH Axcess, Bloomberg-style market screens and two keyboard-driven LIS terminals.
+The [RDP guide](docs/howto/desktop.md) covers the optional xrdp desktop, latency, jitter
+and disconnect tests. The [portfolio guide](docs/howto/portfolio.md) maps the
+`portfolio` profile to the data collectors it supports.
+
+Use the [native client guide](docs/howto/native-clients.md) to connect a TN5250
+or TN3270 client to the LIS, or run Bloomberg Python SDK requests against the local hub.
+
 ### 2. Run in Docker with real vendor hostnames
 
 ```bash

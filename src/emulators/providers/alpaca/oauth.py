@@ -15,7 +15,7 @@ from .book import Record, error
 
 def build_oauth(app: FastAPI, ctx: ProviderContext) -> None:
     def ensure_host(request: Request, expected: str) -> None:
-        host = request.headers.get("x-forwarded-host", request.headers.get("host", "")).split(":")[0]
+        host = request.headers.get("x-forwarded-host", request.headers.get("host", "")).split(":")[0].lower()
         if host in ctx.provider.hosts and host != expected:
             raise error(404, "endpoint not found")
 
