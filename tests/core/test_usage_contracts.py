@@ -25,6 +25,7 @@ PROBES = {
     ),
     "asana": ("app.asana.com/api/1.0/users/me", "data"),
     "atlassian": ("halcyonadvisory.atlassian.net/rest/api/3/myself", "accountId"),
+    "bamboohr": ("api.bamboohr.com/api/gateway.php/halcyonadvisory/v1/employees/directory", "employees"),
     "benchling": ("halcyonadvisory.benchling.com/api/v2/projects", "projects"),
     "bitbucket": ("api.bitbucket.org/2.0/user", "uuid"),
     "bloomberg": ("bloomberg.emulators.local/v1/session", "user"),
@@ -49,6 +50,8 @@ PROBES = {
     "github": ("api.github.com/user", "login"),
     "gitlab": ("gitlab.com/api/v4/user", "id"),
     "google": ("www.googleapis.com/drive/v3/files", "files"),
+    "greenhouse": ("harvest.greenhouse.io/v1/jobs", "[]"),
+    "gusto": ("api.gusto.com/v1/token_info", "resource_owner"),
     "healthcare": (
         "healthcare.googleapis.com/v1/projects/halcyon/locations/us-central1/datasets/clinical/hl7V2Stores/main/messages",
         "hl7V2Messages",

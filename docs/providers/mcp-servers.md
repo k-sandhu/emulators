@@ -1,4 +1,4 @@
-# Native MCP Servers (All 65 Providers)
+# Native MCP Servers (All 68 Providers)
 
 Every emulated provider exposes a **Model Context Protocol (`2025-03-26`)** server over:
 
@@ -18,10 +18,10 @@ The catalog labels identify the upstream reference for each adapter. They do not
 of all hosted tools or exact response formatting. See [what is tested](mcp.md) and
 [quota behavior](../howto/rate-limits.md).
 
-- **Total MCP servers:** 65 (covering 100% of discovered providers)
-- **Total MCP tools:** 857
+- **Total MCP servers:** 68 (covering 100% of discovered providers)
+- **Total MCP tools:** 897
 - **Official-matched / Official-local-mirror:** 23
-- **Custom-full (excluded from official comparison):** 42
+- **Custom-full (excluded from official comparison):** 45
 
 See also the [system coverage catalog](../coverage.md), the [pinned upstream Node MCP packages](mcp.md)
 (`notion`, `xero`, `twilio`), and the [modular subsets & optional data packs guide](../howto/subsets-and-data-packs.md).
@@ -57,6 +57,7 @@ Each server reports `matchesOfficial`, `officialStatus`, and `officialReference`
 | `amadeus` | amadeus-travel-mcp | `custom-full` | No | 7 | None (no official vendor MCP) | Custom full-coverage MCP server over Amadeus Self-Service flight offers search & pricing, route availability management, plus Halcyon office location/hotel/order helpers. |
 | `asana` | asana-mcp | `official-matched` | Yes | 14 | https://developers.asana.com/docs/mcp-server (Asana MCP) | Matches the official Asana MCP server tool surface over the emulated Asana REST API v1.0. |
 | `atlassian` | atlassian-rovo-mcp | `official-matched` | Yes | 10 | Atlassian Rovo MCP Server (Jira + Confluence) | Matches the Atlassian Rovo MCP Server tool surface across Jira Software REST v3 and Confluence Cloud REST v2/v1. |
+| `bamboohr` | bamboohr-mcp | `custom-full` | No | 12 | None (no official vendor MCP) | Custom full-coverage MCP server over the BambooHR REST v1 API (employee directory, profile CRUD, tabular job/comp tables, PTO requests/approvals, who's out, custom reports, metadata, and webhooks) with HR/Manager/Employee RBAC. |
 | `benchling` | emulators-benchling | `custom-full` | No | 11 | None (no official vendor MCP) | Benchling does not publish an official public MCP server; this custom server exposes Benchling REST API v2 endpoints for projects, custom entities, DNA sequences, 96-well boxes, containers/transfers, assay results, and workflow tasks. |
 | `bitbucket` | bitbucket-cloud-mcp | `custom-full` | No | 10 | None (no official vendor MCP) | Custom MCP server for the Bitbucket Cloud REST API 2.0 emulator covering workspaces, repositories, source browsing, branches, commits, pull requests, and issues. |
 | `bloomberg` | bloomberg-mcp | `custom-full` | No | 10 | None | Security lookup, commands, charts and watchlists. |
@@ -78,6 +79,8 @@ Each server reports `matchesOfficial`, `officialStatus`, and `officialReference`
 | `github` | github-mcp-server | `official-matched` | Yes | 18 | https://github.com/github/github-mcp-server (GitHub Official MCP Server) | Matches official github/github-mcp-server tool names and schemas against the local GitHub REST API v3 (api.github.com). |
 | `gitlab` | gitlab-mcp | `custom-full` | No | 12 | None (no official vendor MCP) | Custom full-featured GitLab MCP server aligned with community GitLab MCP conventions and backed directly by the emulated GitLab REST API v4 (/api/v4/*) with full visibility and role ACL enforcement. |
 | `google` | google-workspace-mcp | `official-matched` | Yes | 12 | Google Workspace MCP (Drive, Gmail, Calendar, Docs, Directory) | Matches Google Workspace MCP tools across Drive v3, Gmail v1, Calendar v3, and Admin Directory v1 using delegated OAuth tokens. |
+| `greenhouse` | greenhouse-mcp | `custom-full` | No | 15 | None (no official vendor MCP) | Custom full-coverage MCP server over Greenhouse Recruiting Harvest API v1 (jobs, stages, candidates, applications pipeline move/advance/reject/hire, interviews, scorecards, and offers) with role-based ACLs. |
+| `gusto` | gusto-mcp | `custom-full` | No | 13 | None (no official vendor MCP) | Custom full-coverage MCP server over Gusto Payroll & HR API v1 (companies, employees, jobs, onboarding, pay schedules, payroll calculation/submission, contractors, and benefits) with payroll admin/employee RBAC. |
 | `healthcare` | emulators-healthcare | `custom-full` | No | 5 | None (no official vendor MCP) | Google Cloud Healthcare HL7v2 API does not publish an official public MCP server; this custom server exposes HL7v2 message listing, retrieval, ingestion with AA/AR ACKs, creation, and deletion. |
 | `hubspot` | hubspot-crm-mcp | `official-matched` | Yes | 10 | https://developers.hubspot.com/ai-tools/mcp (HubSpot CRM MCP) | Matches HubSpot CRM MCP object CRUD, search, v4 associations, pipelines, and owners tools against CRM v3 / v4 endpoints. |
 | `intercom` | intercom-emulator | `custom-full` | No | 10 | None (no official vendor MCP) | Custom full-coverage MCP server driving the emulated Intercom REST API v2.11. |

@@ -53,7 +53,9 @@ PROFILES: dict[str, tuple[str, ...]] = {
     "devtools": ("github", "gitlab", "bitbucket", "linear", "pagerduty", "atlassian", "slack"),
     "support": ("zendesk", "servicenow", "intercom", "pagerduty", "slack", "twilio"),
     "design": ("figma", "notion", "box", "google"),
-    "legal_edu_hr": ("clio", "canvas", "checkr", "amadeus"),
+    "hr": ("bamboohr", "greenhouse", "gusto", "checkr"),
+    "recruiting": ("greenhouse", "checkr", "bamboohr"),
+    "legal_edu_hr": ("clio", "canvas", "checkr", "bamboohr", "greenhouse", "gusto", "amadeus"),
     "operations": (
         "lis",
         "benchling",

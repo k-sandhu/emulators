@@ -16,6 +16,7 @@ import asyncio
 import base64
 import inspect
 import json
+import posixpath
 import random
 import re
 import threading
@@ -293,7 +294,7 @@ class EmulatorMiddleware:
                 headers = {k.decode("latin-1"): v.decode("latin-1") for k, v in scope.get("headers", [])}
                 # A grant may be form-encoded, JSON or truncated at the capture
                 # limit. Do not attempt to parse secrets from a partial payload.
-                grant_path = re.sub(r"/+", "/", path).rstrip("/").casefold()
+                grant_path = posixpath.normpath(path).casefold()
                 grant = grant_path.endswith(("/oauth/token", "/oauth2/token", "/oauth2/revoke"))
                 self.journal.append(
                     {

@@ -26,6 +26,10 @@ includes the specimen, patient and custody log. Use F1 for the commands on the
 current screen. The application requests confirmation before writing results,
 receiving specimens or verifying orders.
 
+Put the target ID before any free text, for example `RCV ACC-2026-000001 notes="tube check"`.
+Quote notes or comments that include numbers or other IDs. The panel rejects ambiguous
+targets and incomplete quotes before showing a confirmation.
+
 | Task | TN5250 | TN3270 |
 |---|---|---|
 | Inspect the first worklist item | `5 1` | `S 1` |

@@ -7,7 +7,7 @@ uv run emulators serve --profile desktop --no-provider-ports
 ```
 
 Open [Applications](http://127.0.0.1:44080/_emulator/desktop) or select **Desktops** in
-the console. Press a number to open a workspace. **Applications** switches back to the
+the Workbench. Press a number to open a workspace. **Applications** switches back to the
 launcher without unloading the current screen. The same URLs work in browser automation.
 For example, use `/_emulator/desktop#5250` to start at the lab. For a single document
 without an outer frame, go directly to the route in the table.

@@ -66,6 +66,9 @@ class Collection:
     def values(self) -> list[Record]:
         return list(self._items.values())
 
+    def items(self) -> list[tuple[str, Record]]:
+        return list(self._items.items())
+
     def filter(self, predicate: Callable[[Record], bool]) -> list[Record]:
         return [r for r in self._items.values() if predicate(r)]
 

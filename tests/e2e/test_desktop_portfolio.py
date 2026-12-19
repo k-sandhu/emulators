@@ -111,7 +111,18 @@ async def test_broker_grant_journal_and_empty_portfolio() -> None:
             "https://login.questrade.com/oauth2/token?grant_type=refresh_token&refresh_token=local-marker"
         )
         await c.post("https://login.questrade.com/oauth2/revoke", data={"token": "local-marker"})
-        await c.post("https://login.questrade.com/OAuth2//token", data={"refresh_token": "local-marker"})
+        # A fault drains the body even for paths that would otherwise miss a route.
+        rules = await c.post(
+            "https://login.questrade.com/_emulator/faults",
+            json={"path": "token$", "status": 503, "times": 2},
+        )
+        assert rules.is_success
+        for path in ("OAuth2//token", "oauth2/%2E/token"):
+            response = await c.post(
+                f"https://login.questrade.com/{path}", data={"refresh_token": "local-marker"}
+            )
+            assert response.status_code == 503
+            assert hub.context("questrade").journal.entries()[-1]["body"] == "<redacted>"
         await c.post(
             "https://api.alpaca.markets/oauth/token",
             data={"client_secret": "local-marker", "code": "local-marker"},
