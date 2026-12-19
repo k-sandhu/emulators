@@ -72,6 +72,10 @@ Seeded deterministically from `ctx.world`:
 
 ### Access Control Roles
 
+Department transfers update the employee's role on subsequent requests, including
+transfers entered through the job history table. Only HR admins can access photos
+and time-off records of inactive employees.
+
 - **HR Admins** (`person.is_admin`, `people` or `exec` department, default admin API key, or `app_only` token): full read/write across all employees, sensitive fields, tables, files, custom reports, PTO approvals, and webhooks.
 - **Managers** (employees with active direct reports): directory, own full profile/tables/files/PTO, and direct reports' `jobInfo`, `employmentStatus`, `compensation` (read-only), and PTO requests/approvals; denied (`403`) on SSNs, unrelated employees' compensation/tables/PTO, approving non-reports' or own PTO, restricted org-wide reports, and webhooks.
 - **Regular Employees**: directory, own full profile/tables/shared files/PTO, self-service contact updates, and submitting/canceling own PTO; denied (`403`) on other employees' compensation/tables/sensitive fields/files/PTO, mutating other employees, escalating own restricted fields, approving PTO, restricted reports, and webhooks.

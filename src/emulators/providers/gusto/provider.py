@@ -146,7 +146,7 @@ async def _complete_onboarding_action(ctx: ProviderContext, payload: dict[str, A
 
 @PROVIDER.action("terminate_employee")
 async def _terminate_employee_action(ctx: ProviderContext, payload: dict[str, Any]) -> dict[str, Any]:
-    """Terminate an employee, create a termination record, and emit ``employee.terminated``."""
+    """Terminate an employee, revoke their grants, create a termination record, and emit webhook."""
     target = payload.get("employee_uuid") or payload.get("employee") or payload.get("user")
     if not target:
         raise c.gusto_error(422, "employee_uuid (or employee/user) is required.")
@@ -162,6 +162,7 @@ async def _terminate_employee_action(ctx: ProviderContext, payload: dict[str, An
         emp["terminated"] = True
         emp["current_employment_status"] = None
         emp["version"] = c.bump_version(ctx, emp["version"])
+        c.revoke_employee_grants(ctx, emp)
         term_rec = ctx.store["terminations"].put(
             {
                 "id": term_uuid,

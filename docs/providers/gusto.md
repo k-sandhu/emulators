@@ -33,6 +33,10 @@ and Gusto's error envelope when credentials are missing, expired, or invalid:
 
 ## Fail-Closed RBAC
 
+Resource requests must satisfy both the grant's scopes and the caller's role.
+For example, a payroll admin with only `companies:read` cannot submit payroll.
+Submission requires `payrolls:run`. Terminated employees cannot use delegated grants.
+
 - **Payroll Admins** (`person.is_admin`, `finance` or `exec` department, `app_only: true`, or default sandbox token): full read/write access across company, locations, departments, all employees, jobs, compensations, onboarding, terminations, pay schedules, payrolls, contractors, company benefits, time-off policies, and webhook subscriptions.
 - **Regular Employees**: can read `GET /v1/token_info`, company summary, locations, departments, and **their own** employee record, jobs, compensations, onboarding status, and terminations. Requests for other employees' records/compensations, employee mutations, payrolls, pay schedules, contractors, benefits, time-off policies, and webhook subscriptions fail closed with HTTP `403`.
 

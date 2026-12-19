@@ -145,6 +145,9 @@ def mint_token(ctx: ProviderContext, payload: dict[str, Any]) -> dict[str, Any]:
             "role": c.actor_role(ctx, emp, force_admin=bool(payload.get("app_only", False))),
         }
 
+    if not app_only:
+        raise c.bamboohr_error(400, "Parameter 'user' is required when 'app_only' is false.")
+
     emp = c.default_admin_employee(ctx)
     grant = ctx.tokens.issue_access(
         client_id=client_id,

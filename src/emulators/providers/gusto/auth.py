@@ -23,14 +23,12 @@ ACCESS_TTL_SECONDS = 7200  # 2 hours, matching real Gusto OAuth access tokens
 
 
 def _parse_scopes(raw: Any) -> list[str]:
-    if not raw:
+    if raw is None:
         return list(c.DEFAULT_SCOPES)
     if isinstance(raw, list):
-        scopes = [str(s).strip() for s in raw if str(s).strip()]
-    else:
-        text = str(raw).replace(",", " ")
-        scopes = [part for part in text.split() if part]
-    return scopes or list(c.DEFAULT_SCOPES)
+        return [str(s).strip() for s in raw if str(s).strip()]
+    text = str(raw).replace(",", " ")
+    return [part for part in text.split() if part]
 
 
 def _oauth_error_response(exc: OAuthError) -> JSONResponse:
@@ -70,10 +68,14 @@ def _issue_token_pair(
     app_only: bool = False,
     include_refresh: bool = True,
 ) -> dict[str, Any]:
-    if not app_only and user_world_id:
+    if not app_only:
+        if not user_world_id:
+            raise OAuthError("invalid_grant", "Associated employee account no longer exists.", 400)
         emp = c.resolve_employee(ctx, user_world_id)
         if emp is None:
             raise OAuthError("invalid_grant", "Associated employee account no longer exists.", 400)
+        if emp.get("terminated"):
+            raise OAuthError("invalid_grant", "Associated employee account is terminated.", 400)
         resolved_user = emp.get("_world_id") or emp["uuid"]
     else:
         resolved_user = None
@@ -110,8 +112,17 @@ def mint_token(ctx: ProviderContext, payload: dict[str, Any]) -> dict[str, Any]:
     """Control-plane ``POST /_emulator/tokens`` handler for Gusto Bearer tokens."""
     raw_user = payload.get("user")
     app_only = bool(payload.get("app_only", raw_user is None))
-    expires_in = int(payload.get("expires_in", ACCESS_TTL_SECONDS))
-    scopes = _parse_scopes(payload.get("scopes"))
+    raw_expires = payload.get("expires_in", ACCESS_TTL_SECONDS)
+    if isinstance(raw_expires, bool):
+        raise c.gusto_error(400, "expires_in must be an integer.")
+    try:
+        expires_in = int(raw_expires)
+    except (TypeError, ValueError) as exc:
+        raise c.gusto_error(400, "expires_in must be an integer.") from exc
+    raw_scopes = payload.get("scopes")
+    if raw_scopes is not None and not isinstance(raw_scopes, (str, list)):
+        raise c.gusto_error(400, "scopes must be a string or list of strings.")
+    scopes = _parse_scopes(raw_scopes)
     client_id = str(payload.get("client_id") or c.DEFAULT_CLIENT_ID)
 
     if app_only and raw_user is None:
@@ -132,9 +143,13 @@ def mint_token(ctx: ProviderContext, payload: dict[str, Any]) -> dict[str, Any]:
             "app_only": True,
         }
 
+    if raw_user is None or not str(raw_user).strip():
+        raise c.gusto_error(400, "A valid Gusto employee 'user' is required unless app_only is true.")
     emp = c.resolve_employee(ctx, str(raw_user))
     if emp is None:
         raise c.gusto_error(400, f"Unknown Gusto employee '{raw_user}'.")
+    if emp.get("terminated"):
+        raise c.gusto_error(400, f"Gusto employee '{raw_user}' is terminated.")
 
     grant = ctx.tokens.issue_access(
         client_id=client_id,
@@ -207,6 +222,10 @@ def register_auth_routes(app: FastAPI, ctx: ProviderContext) -> None:
         emp = c.resolve_employee(ctx, hint)
         if emp is None:
             raise c.gusto_error(400, f"Unknown login_hint '{hint}'.")
+        if emp.get("terminated"):
+            return _oauth_error_response(
+                OAuthError("access_denied", f"Employee '{hint}' is terminated.", 403)
+            )
 
         code = ctx.tokens.issue_code(
             client_id=client_id,

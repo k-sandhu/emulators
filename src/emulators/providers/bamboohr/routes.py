@@ -178,6 +178,19 @@ def _sync_supervisor_fields(ctx: ProviderContext, emp: Record) -> None:
     emp["supervisorEmail"] = None
 
 
+def _resolve_department_id(ctx: ProviderContext, department: Any) -> str | None:
+    if department is None:
+        return None
+    dept_name = str(department).strip()
+    if not dept_name:
+        return None
+    dept_lower = dept_name.lower()
+    return next(
+        (d.id for d in ctx.world.departments if d.name.lower() == dept_lower or d.id.lower() == dept_lower),
+        None,
+    )
+
+
 def _normalize_comp_rate(raw_rate: Any, default_currency: str = "USD") -> dict[str, str]:
     if isinstance(raw_rate, dict):
         val = raw_rate.get("value", "0.00")
@@ -227,14 +240,7 @@ async def create_employee_record(
     pay_period = str(payload.get("payPeriod") or "Semi-Monthly")
     status = str(payload.get("status") or "Active")
 
-    dept_id = next(
-        (
-            d.id
-            for d in ctx.world.departments
-            if d.name.lower() == dept_name.lower() or d.id == dept_name.lower()
-        ),
-        None,
-    )
+    dept_id = _resolve_department_id(ctx, dept_name)
     office_id = next(
         (o.id for o in ctx.world.offices if o.name.lower() == location.lower() or o.id == location.lower()),
         "toronto",
@@ -671,7 +677,11 @@ def _build_v1_router(ctx: ProviderContext, *, has_company_param: bool) -> APIRou
         del size
         _resolve_company_and_prefix(request, company)
         principal = c.authenticate(request, ctx)
-        c.resolve_target_employee(request, ctx, principal, employee_id)
+        target = c.resolve_target_employee(request, ctx, principal, employee_id)
+        if target.get("status") != "Active" and not principal.is_admin:
+            raise c.bamboohr_error(
+                403, "You do not have permission to view inactive employees.", request=request
+            )
         return Response(content=_TINY_PNG, media_type="image/png")
 
     @router.get("/employees/{employee_id}")
@@ -779,6 +789,8 @@ def _build_v1_router(ctx: ProviderContext, *, has_company_param: bool) -> APIRou
 
         if "supervisorId" in payload:
             _sync_supervisor_fields(ctx, target)
+        if "department" in payload:
+            target["_department_id"] = _resolve_department_id(ctx, target.get("department"))
 
         target["lastChanged"] = now_iso
         if target.get("status") == "Inactive":
@@ -932,6 +944,8 @@ def _build_v1_router(ctx: ProviderContext, *, has_company_param: bool) -> APIRou
                 if payload.get(k):
                     target[k] = row[k]
                     changed_fields.append(k)
+            if payload.get("department"):
+                target["_department_id"] = _resolve_department_id(ctx, target.get("department"))
         elif table == "compensation":
             rate_obj = _normalize_comp_rate(
                 payload.get("rate", payload.get("payRate")),

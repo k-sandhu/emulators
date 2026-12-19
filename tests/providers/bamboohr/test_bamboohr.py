@@ -1174,3 +1174,100 @@ async def test_bamboohr_mcp_server_all_tools_resources_prompts_and_acls(make_cli
         )
         assert denied_rep["result"]["isError"] is True
         assert "HTTP 403" in denied_rep["result"]["content"][0]["text"]
+
+
+# ---------------------------------------------------------------------------
+# 8. ACL & Token Grant Regressions
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_inactive_employee_acl_time_off_approvals_and_photos(make_client: Any) -> None:
+    async with make_client("bamboohr") as client:
+        aisha_id = _emp_id(client.hub, "p007")
+        paul_id = _emp_id(client.hub, "p046")
+        mgr_hdr = bearer(await mint(client, API, user="p005"))
+        p006_hdr = bearer(await mint(client, API, user="p006"))
+
+        pending = (
+            await client.get(f"{GW}/time_off/requests", params={"status": "requested"}, auth=ADMIN_AUTH)
+        ).json()
+        aisha_req = next(r for r in pending if r["employeeId"] == aisha_id)
+
+        term = await client.post(
+            f"{API}/_emulator/actions/terminate_employee",
+            json={"employeeId": aisha_id, "reason": "Voluntary resignation"},
+        )
+        assert term.status_code == 200
+
+        unfiltered = await client.get(f"{GW}/time_off/requests", headers=mgr_hdr)
+        assert unfiltered.status_code == 200
+        assert all(r["employeeId"] != aisha_id for r in unfiltered.json())
+
+        calc = {"end": "2026-12-31"}
+        status_url = f"{GW}/time_off/requests/{aisha_req['id']}/status"
+        denied = (
+            await client.get(f"{GW}/time_off/requests", params={"employeeId": aisha_id}, headers=mgr_hdr),
+            await client.post(f"{GW}/employees/{aisha_id}/time_off/calculator", headers=mgr_hdr, json=calc),
+            await client.put(status_url, headers=mgr_hdr, json={"status": "approved"}),
+            await client.put(status_url, headers=mgr_hdr, json={"status": "canceled"}),
+            await client.get(f"{GW}/employees/{aisha_id}/photo/small", headers=mgr_hdr),
+            await client.get(f"{GW}/time_off/requests", params={"employeeId": paul_id}, headers=p006_hdr),
+            await client.post(f"{GW}/employees/{paul_id}/time_off/calculator", headers=p006_hdr, json=calc),
+            await client.get(f"{GW}/employees/{paul_id}/photo/small", headers=p006_hdr),
+        )
+        for resp in denied:
+            assert resp.status_code == 403
+            assert "x-bamboohr-error-message" in resp.headers
+
+        pto = await client.get(f"{GW}/time_off/requests", params={"employeeId": aisha_id}, auth=ADMIN_AUTH)
+        assert pto.status_code == 200
+        for url in (f"{GW}/employees/{aisha_id}/photo/small", f"{GW}/employees/{paul_id}/photo/small"):
+            assert (await client.get(url, auth=ADMIN_AUTH)).status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("via_job_table", [False, True])
+async def test_department_transfer_removes_hr_admin(make_client: Any, via_job_table: bool) -> None:
+    async with make_client("bamboohr") as client:
+        ethan_id = _emp_id(client.hub, "p032")
+        aisha_id = _emp_id(client.hub, "p007")
+        hdr = bearer(await mint(client, API, user="p032"))
+        pay = {"fields": "payRate"}
+
+        assert (await client.get(f"{GW}/webhooks", headers=hdr)).status_code == 200
+        assert (await client.get(f"{GW}/employees/{aisha_id}", params=pay, headers=hdr)).status_code == 200
+
+        if via_job_table:
+            xfer = await client.post(
+                f"{GW}/employees/{ethan_id}/tables/jobInfo",
+                auth=ADMIN_AUTH,
+                json={"date": "2026-10-16", "department": "Advisory", "jobTitle": "Consultant"},
+            )
+            assert xfer.status_code == 201
+        else:
+            xfer = await client.post(
+                f"{GW}/employees/{ethan_id}",
+                auth=ADMIN_AUTH,
+                json={"department": "Advisory"},
+            )
+            assert xfer.status_code == 200
+
+        r_hooks = await client.get(f"{GW}/webhooks", headers=hdr)
+        assert r_hooks.status_code == 403
+        assert "x-bamboohr-error-message" in r_hooks.headers
+        assert (await client.get(f"{GW}/employees/{aisha_id}", params=pay, headers=hdr)).status_code == 403
+
+        tok = await client.post(f"{API}/_emulator/tokens", json={"user": "p032"})
+        assert tok.status_code == 200
+        assert tok.json()["role"] == "employee"
+
+
+@pytest.mark.asyncio
+async def test_token_grant_rejects_missing_user_with_app_only_false(make_client: Any) -> None:
+    async with make_client("bamboohr") as client:
+        for payload in ({"app_only": False}, {"user": None, "app_only": False}):
+            resp = await client.post(f"{API}/_emulator/tokens", json=payload)
+            assert resp.status_code == 400
+            assert "x-bamboohr-error-message" in resp.headers
+            assert resp.json()["status"] == 400

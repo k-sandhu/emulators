@@ -372,6 +372,255 @@ async def test_fail_closed_rbac_confidential_offers_and_interviewer(make_client:
         ).status_code == 403
 
 
+@pytest.mark.asyncio
+async def test_link_candidate_requires_candidate_and_job_management(make_client: Any) -> None:
+    async with make_client("greenhouse") as client:
+        seed = _seed_lookup(client.hub)
+        p006 = seed["users"]["p006"]
+        audit_job = seed["jobs"]["REQ-2026-001"]  # HM: p006
+        advisory_job = seed["jobs"]["REQ-2026-003"]  # HM: p019
+        elena = seed["candidates"]["elena.vance@candidates.example"]  # Audit only (managed by p006)
+        priyanka = seed["candidates"]["priyanka.deshmukh@candidates.example"]  # Advisory/IT (not p006)
+        catherine = seed["candidates"]["catherine.beaumont@candidates.example"]  # Confidential only
+
+        r_job2 = await client.post(
+            f"{HARVEST}/v1/jobs",
+            auth=ADMIN_AUTH,
+            json={
+                "name": "Audit Manager",
+                "hiring_team": {"hiring_managers": [{"id": p006["id"]}]},
+            },
+        )
+        assert r_job2.status_code == 201
+        audit_job_2 = r_job2.json()
+
+        hm_audit_h = bearer(await mint(client, HARVEST, user="p006"))
+        apps_before = len((await client.get(f"{HARVEST}/v1/applications", auth=ADMIN_AUTH)).json())
+
+        # Has candidate management (Elena), lacks job management (Advisory) -> 403
+        r_app_no_job = await client.post(
+            f"{HARVEST}/v1/applications",
+            headers=hm_audit_h,
+            json={"candidate_id": elena["id"], "job_id": advisory_job["id"]},
+        )
+        assert r_app_no_job.status_code == 403
+        r_cand_app_no_job = await client.post(
+            f"{HARVEST}/v1/candidates/{elena['id']}/applications",
+            headers=hm_audit_h,
+            json={"job_id": advisory_job["id"]},
+        )
+        assert r_cand_app_no_job.status_code == 403
+
+        # Lacks candidate management (Priyanka, readable), has job management (Audit) -> 403
+        r_app_no_cand = await client.post(
+            f"{HARVEST}/v1/applications",
+            headers=hm_audit_h,
+            json={"candidate_id": priyanka["id"], "job_id": audit_job["id"]},
+        )
+        assert r_app_no_cand.status_code == 403
+        r_cand_app_no_cand = await client.post(
+            f"{HARVEST}/v1/candidates/{priyanka['id']}/applications",
+            headers=hm_audit_h,
+            json={"job_id": audit_job["id"]},
+        )
+        assert r_cand_app_no_cand.status_code == 403
+
+        # Hidden confidential-only candidate (Catherine), has job management (Audit) -> 403 or 404
+        r_app_hidden = await client.post(
+            f"{HARVEST}/v1/applications",
+            headers=hm_audit_h,
+            json={"candidate_id": catherine["id"], "job_id": audit_job["id"]},
+        )
+        assert r_app_hidden.status_code in (403, 404)
+        r_cand_app_hidden = await client.post(
+            f"{HARVEST}/v1/candidates/{catherine['id']}/applications",
+            headers=hm_audit_h,
+            json={"job_id": audit_job["id"]},
+        )
+        assert r_cand_app_hidden.status_code in (403, 404)
+
+        apps_after_denied = len((await client.get(f"{HARVEST}/v1/applications", auth=ADMIN_AUTH)).json())
+        assert apps_after_denied == apps_before
+
+        # Has both candidate management (Elena) and job management (Audit Manager) -> 201
+        r_allowed = await client.post(
+            f"{HARVEST}/v1/candidates/{elena['id']}/applications",
+            headers=hm_audit_h,
+            json={"job_id": audit_job_2["id"]},
+        )
+        assert r_allowed.status_code == 201
+        assert r_allowed.json()["candidate_id"] == elena["id"]
+        assert r_allowed.json()["jobs"][0]["id"] == audit_job_2["id"]
+
+        # An admin can link a second job, but the original confidential search
+        # still limits access to the candidate and their activity feed.
+        linked = await client.post(
+            f"{HARVEST}/v1/applications",
+            auth=ADMIN_AUTH,
+            json={"candidate_id": catherine["id"], "job_id": audit_job["id"]},
+        )
+        assert linked.status_code == 201
+        for suffix in ("", "/activity_feed"):
+            hidden = await client.get(
+                f"{HARVEST}/v1/candidates/{catherine['id']}{suffix}", headers=hm_audit_h
+            )
+            assert hidden.status_code in (403, 404)
+
+
+@pytest.mark.asyncio
+async def test_create_candidate_requires_job_management(make_client: Any) -> None:
+    async with make_client("greenhouse") as client:
+        seed = _seed_lookup(client.hub)
+        audit_job = seed["jobs"]["REQ-2026-001"]  # HM: p006
+        advisory_job = seed["jobs"]["REQ-2026-003"]  # HM: p019
+        conf_job = seed["jobs"]["REQ-2026-006"]  # Confidential; HM: p001/p002, Recruiter: p031
+        hm_audit_h = bearer(await mint(client, HARVEST, user="p006"))
+
+        def _payload(email: str, job_ids: list[int]) -> dict[str, Any]:
+            return {
+                "first_name": "Sam",
+                "last_name": "Tester",
+                "email_addresses": [{"value": email, "type": "personal"}],
+                "applications": [{"job_id": jid} for jid in job_ids],
+            }
+
+        # Non-confidential job outside p006 hiring team -> 403 and no candidate created
+        unmanaged_email = "sam.unmanaged@candidates.example"
+        r_unmanaged = await client.post(
+            f"{HARVEST}/v1/candidates",
+            headers=hm_audit_h,
+            json=_payload(unmanaged_email, [advisory_job["id"]]),
+        )
+        assert r_unmanaged.status_code == 403
+        assert (
+            await client.get(f"{HARVEST}/v1/candidates", auth=ADMIN_AUTH, params={"email": unmanaged_email})
+        ).json() == []
+
+        # Confidential job outside p006 hiring team -> 403 and no candidate created
+        conf_email = "sam.conf@candidates.example"
+        r_conf = await client.post(
+            f"{HARVEST}/v1/candidates",
+            headers=hm_audit_h,
+            json=_payload(conf_email, [conf_job["id"]]),
+        )
+        assert r_conf.status_code == 403
+        assert (
+            await client.get(f"{HARVEST}/v1/candidates", auth=ADMIN_AUTH, params={"email": conf_email})
+        ).json() == []
+
+        # Mixed managed + unmanaged jobs -> 403 and atomic (no candidate created)
+        mixed_email = "sam.mixed@candidates.example"
+        r_mixed = await client.post(
+            f"{HARVEST}/v1/candidates",
+            headers=hm_audit_h,
+            json=_payload(mixed_email, [audit_job["id"], advisory_job["id"]]),
+        )
+        assert r_mixed.status_code == 403
+        assert (
+            await client.get(f"{HARVEST}/v1/candidates", auth=ADMIN_AUTH, params={"email": mixed_email})
+        ).json() == []
+
+        # Job managed by p006 -> 201 with application linked
+        allowed_email = "sam.allowed@candidates.example"
+        r_ok = await client.post(
+            f"{HARVEST}/v1/candidates",
+            headers=hm_audit_h,
+            json=_payload(allowed_email, [audit_job["id"]]),
+        )
+        assert r_ok.status_code == 201
+        created = r_ok.json()
+        assert len(created["applications"]) == 1
+        assert created["applications"][0]["jobs"][0]["id"] == audit_job["id"]
+
+
+@pytest.mark.asyncio
+async def test_delegated_on_behalf_of_and_note_user_id_restricted_to_self(make_client: Any) -> None:
+    async with make_client("greenhouse") as client:
+        seed = _seed_lookup(client.hub)
+        p006 = seed["users"]["p006"]
+        leila = seed["users"]["p033"]
+        audit_job = seed["jobs"]["REQ-2026-001"]
+        elena = seed["candidates"]["elena.vance@candidates.example"]
+        catherine = seed["candidates"]["catherine.beaumont@candidates.example"]
+
+        hm_audit_h = bearer(await mint(client, HARVEST, user="p006"))
+        admin_h = bearer(await mint(client, HARVEST, user="p035"))
+
+        # Non-admin delegated token cannot spoof On-Behalf-Of or note user_id
+        r_obo_other = await client.post(
+            f"{HARVEST}/v1/candidates/{elena['id']}/activity_feed/notes",
+            headers={**hm_audit_h, "On-Behalf-Of": str(leila["id"])},
+            json={"body": "Attempted OBO impersonation"},
+        )
+        assert r_obo_other.status_code == 403
+
+        r_uid_other = await client.post(
+            f"{HARVEST}/v1/candidates/{elena['id']}/activity_feed/notes",
+            headers=hm_audit_h,
+            json={"body": "Attempted user_id impersonation", "user_id": leila["id"]},
+        )
+        assert r_uid_other.status_code == 403
+
+        r_job_obo_other = await client.patch(
+            f"{HARVEST}/v1/jobs/{audit_job['id']}",
+            headers={**hm_audit_h, "On-Behalf-Of": str(leila["id"])},
+            json={"notes": "<p>Should not update</p>"},
+        )
+        assert r_job_obo_other.status_code == 403
+
+        # Non-admin delegated token targeting self succeeds
+        r_self = await client.post(
+            f"{HARVEST}/v1/candidates/{elena['id']}/activity_feed/notes",
+            headers={**hm_audit_h, "On-Behalf-Of": str(p006["id"])},
+            json={"body": "Self-attributed note", "user_id": p006["id"]},
+        )
+        assert r_self.status_code == 201
+        assert r_self.json()["user"]["id"] == p006["id"]
+
+        # Hidden candidate note denied with 403 or 404
+        r_hidden_note = await client.post(
+            f"{HARVEST}/v1/candidates/{catherine['id']}/activity_feed/notes",
+            headers=hm_audit_h,
+            json={"body": "Should not see confidential candidate"},
+        )
+        assert r_hidden_note.status_code in (403, 404)
+
+        # Site Admin Bearer token can delegate On-Behalf-Of and note user_id
+        r_admin_obo = await client.post(
+            f"{HARVEST}/v1/candidates/{elena['id']}/activity_feed/notes",
+            headers={**admin_h, "On-Behalf-Of": str(leila["id"])},
+            json={"body": "Site admin OBO note"},
+        )
+        assert r_admin_obo.status_code == 201
+        assert r_admin_obo.json()["user"]["id"] == leila["id"]
+
+        r_admin_uid = await client.post(
+            f"{HARVEST}/v1/candidates/{elena['id']}/activity_feed/notes",
+            headers=admin_h,
+            json={"body": "Site admin user_id note", "user_id": leila["id"]},
+        )
+        assert r_admin_uid.status_code == 201
+        assert r_admin_uid.json()["user"]["id"] == leila["id"]
+
+        # Harvest API key can delegate On-Behalf-Of and note user_id
+        r_key_obo = await client.post(
+            f"{HARVEST}/v1/candidates/{elena['id']}/activity_feed/notes",
+            auth=ADMIN_AUTH,
+            headers={"On-Behalf-Of": str(leila["id"])},
+            json={"body": "API key OBO note"},
+        )
+        assert r_key_obo.status_code == 201
+        assert r_key_obo.json()["user"]["id"] == leila["id"]
+
+        r_key_uid = await client.post(
+            f"{HARVEST}/v1/candidates/{elena['id']}/activity_feed/notes",
+            auth=ADMIN_AUTH,
+            json={"body": "API key user_id note", "user_id": leila["id"]},
+        )
+        assert r_key_uid.status_code == 201
+        assert r_key_uid.json()["user"]["id"] == leila["id"]
+
+
 # ---------------------------------------------------------------------------
 # 4. Jobs, Reference Data, Candidates, Attachments (Blobs), Pipeline Transitions
 # ---------------------------------------------------------------------------
@@ -989,41 +1238,44 @@ async def test_reset_determinism_and_workbench_introspection(make_client: Any) -
 
 
 @pytest.mark.asyncio
-async def test_world_interview_meetings_are_seeded() -> None:
+async def test_world_interview_meetings_are_seeded(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dataclasses import replace
     from datetime import UTC, datetime, timedelta
 
+    import emulators.core.hub as hub_module
     from emulators.world.generator import build_world
     from emulators.world.model import Meeting
 
-    world = build_world("halcyon-gh-iv", datetime(2026, 10, 16, tzinfo=UTC))
+    base_world = build_world("halcyon-gh-iv", datetime(2026, 10, 16, tzinfo=UTC))
     start = datetime(2026, 10, 20, 15, 0, tzinfo=UTC)
-    world.meetings.append(
-        Meeting(
-            id="m9999",
-            title="Panel Interview — Senior Audit Associate",
-            description="World interview meeting",
-            organizer_id="p032",
-            attendee_ids=("p006", "p007"),
-            optional_ids=(),
-            start=start,
-            end=start + timedelta(minutes=45),
-            timezone="America/Toronto",
-            platform="zoom",
-            kind="interview",
-            series_id=None,
-            recurrence=None,
-            client_id=None,
-            engagement_id=None,
-            location="Toronto Boardroom 24B",
-            cancelled=False,
-            happened=False,
-            recorded=False,
-            transcribed=False,
-            participations=(),
-            transcript=(),
-            chat=(),
-        )
+    meeting = Meeting(
+        id="m9999",
+        title="Panel Interview — Senior Audit Associate",
+        description="World interview meeting",
+        organizer_id="p032",
+        attendee_ids=("p006", "p007"),
+        optional_ids=(),
+        start=start,
+        end=start + timedelta(minutes=45),
+        timezone="America/Toronto",
+        platform="zoom",
+        kind="interview",
+        series_id=None,
+        recurrence=None,
+        client_id=None,
+        engagement_id=None,
+        location="Toronto Boardroom 24B",
+        cancelled=False,
+        happened=False,
+        recorded=False,
+        transcribed=False,
+        participations=(),
+        transcript=(),
+        chat=(),
     )
+    copied_world = replace(base_world, meetings=[*base_world.meetings, meeting], _index={})
+    assert all(m.id != "m9999" for m in base_world.meetings)
+    monkeypatch.setattr(hub_module, "load_world", lambda _plugin, _seed, _anchor: copied_world)
     hub = EmulatorHub(
         providers=["greenhouse"], seed="halcyon-gh-iv", anchor="2026-10-16", webhook_mode="sync"
     )

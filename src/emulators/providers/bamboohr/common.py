@@ -529,18 +529,22 @@ def can_view_table(ctx: ProviderContext, principal: AuthPrincipal, target: Recor
 
 
 def can_view_time_off(ctx: ProviderContext, principal: AuthPrincipal, target: Record) -> bool:
-    """Fail-closed time-off read ACL: HR Admin, self, or direct manager."""
+    """Fail-closed time-off read ACL: HR Admin, or self/direct manager for active employees."""
     if principal.is_admin:
         return True
+    if target.get("status") != "Active":
+        return False
     if principal.employee is not None and principal.employee["id"] == target["id"]:
         return True
     return is_direct_manager(ctx, principal.employee, target)
 
 
 def can_approve_time_off(ctx: ProviderContext, principal: AuthPrincipal, target: Record) -> bool:
-    """Fail-closed time-off approval ACL: HR Admin or direct manager of another employee."""
+    """Fail-closed time-off approval ACL: HR Admin, or direct manager of an active employee."""
     if principal.is_admin:
         return True
+    if target.get("status") != "Active":
+        return False
     return is_direct_manager(ctx, principal.employee, target)
 
 

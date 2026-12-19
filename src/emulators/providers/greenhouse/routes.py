@@ -1070,8 +1070,12 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
             if not isinstance(app_in, dict) or app_in.get("job_id") is None:
                 raise c.gh_error(422, "Each application must specify 'job_id'.", field="applications")
             job = _get_job_or_404(ctx, app_in["job_id"])
-            if job.get("confidential") and not c.can_manage_job(ctx, auth, job):
-                raise c.gh_error(403, "Forbidden: cannot add candidate to confidential job.", field="job_id")
+            if not c.can_manage_job(ctx, auth, job):
+                raise c.gh_error(
+                    403,
+                    "Forbidden: you do not have permission to add candidates to this job.",
+                    field="job_id",
+                )
             validated_apps.append((job, app_in))
 
         now = isoformat_z(ctx.clock.now())
@@ -1223,9 +1227,18 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
         note_author = actor
         if body.get("user_id") is not None:
             resolved = c.resolve_user(ctx, body["user_id"])
-            if resolved is None:
-                raise c.gh_error(422, f"Unknown user_id '{body['user_id']}'.", field="user_id")
-            note_author = resolved
+            if not (auth.is_site_admin or auth.via_api_key):
+                if resolved is None or int(resolved["id"]) != int(auth.user["id"]):
+                    raise c.gh_error(
+                        403,
+                        "Forbidden: delegated users may only author notes as themselves.",
+                        field="user_id",
+                    )
+                note_author = auth.user
+            else:
+                if resolved is None:
+                    raise c.gh_error(422, f"Unknown user_id '{body['user_id']}'.", field="user_id")
+                note_author = resolved
 
         note = c.append_note(
             ctx,
@@ -1398,9 +1411,19 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
         if body.get("job_id") is None:
             raise c.gh_error(422, "'job_id' is required.", field="job_id")
         cand = _get_candidate_or_404(ctx, cid_raw)
+        if not c.can_manage_candidate(ctx, auth, cand):
+            raise c.gh_error(
+                403,
+                "Forbidden: you do not have permission to attach this candidate to a job.",
+                field="candidate_id",
+            )
         job = _get_job_or_404(ctx, body["job_id"])
-        if job.get("confidential") and not c.can_manage_job(ctx, auth, job):
-            raise c.gh_error(403, "Forbidden: cannot create application on confidential job.", field="job_id")
+        if not c.can_manage_job(ctx, auth, job):
+            raise c.gh_error(
+                403,
+                "Forbidden: you do not have permission to create applications for this job.",
+                field="job_id",
+            )
 
         app_rec = await create_application_record(
             ctx,

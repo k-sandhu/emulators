@@ -1111,3 +1111,109 @@ async def test_gusto_mcp_server_tools_resources_prompts_and_acls(make_client: An
             )
             assert denied["result"]["isError"] is True
             assert "HTTP 403" in denied["result"]["content"][0]["text"]
+
+
+# ---------------------------------------------------------------------------
+# 9. Token Scopes, Terminated Principals & Self-Service Email Uniqueness
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_token_scopes_enforce_least_privilege(make_client: Any) -> None:
+    async with make_client("gusto") as client:
+        ids = _seed_lookup(client.hub)
+        company_uuid = ids["company"]["uuid"]
+        maya = ids["by_world"]["p018"]
+        upcoming = next(p for p in ids["payrolls"] if not p["processed"])
+
+        scoped_hdr = bearer(await mint(client, API, user="p025", scopes=["companies:read"]))
+        info = await client.get(f"{API}/v1/token_info", headers=scoped_hdr)
+        assert info.status_code == 200
+        assert info.json()["scope"] == "companies:read"
+
+        r_comp = await client.get(f"{API}/v1/companies/{company_uuid}", headers=scoped_hdr)
+        assert r_comp.status_code == 200
+        assert r_comp.json()["uuid"] == company_uuid
+
+        denied_requests: list[tuple[str, str, dict[str, Any] | None]] = [
+            ("GET", f"/v1/companies/{company_uuid}/employees", None),
+            ("GET", f"/v1/employees/{maya['uuid']}", None),
+            (
+                "POST",
+                f"/v1/companies/{company_uuid}/employees",
+                {"first_name": "Scope", "last_name": "Blocked", "email": "scope@halcyonadvisory.example"},
+            ),
+            (
+                "PUT",
+                f"/v1/employees/{maya['uuid']}",
+                {"version": maya["version"], "preferred_first_name": "Blocked"},
+            ),
+            ("PUT", f"/v1/companies/{company_uuid}/payrolls/{upcoming['payroll_uuid']}/submit", None),
+        ]
+        for method, path, payload in denied_requests:
+            resp = await client.request(method, f"{API}{path}", headers=scoped_hdr, json=payload)
+            assert resp.status_code == 403, f"Expected 403 on {method} {path}, got {resp.status_code}"
+            assert resp.json().get("errors")
+
+
+@pytest.mark.asyncio
+async def test_terminated_employee_rejected_in_oauth_mint_and_existing_grant(make_client: Any) -> None:
+    async with make_client("gusto") as client:
+        ids = _seed_lookup(client.hub)
+        company_uuid = ids["company"]["uuid"]
+        ines = ids["by_world"]["p045"]
+
+        r_authz = await client.get(
+            f"{API}/oauth/authorize",
+            params={
+                "client_id": "gusto-halcyon-app",
+                "redirect_uri": "https://app.halcyonadvisory.example/gusto/callback",
+                "response_type": "code",
+                "scope": "companies:read employees:read",
+                "login_hint": "p046",
+            },
+            follow_redirects=False,
+        )
+        assert r_authz.status_code in (400, 403)
+        assert "location" not in r_authz.headers
+
+        r_mint = await client.post(f"{API}/_emulator/tokens", json={"user": "p046"})
+        assert r_mint.status_code in (400, 403)
+        assert "access_token" not in r_mint.json()
+
+        ines_hdr = bearer(await mint(client, API, user="p045"))
+        assert (await client.get(f"{API}/v1/token_info", headers=ines_hdr)).status_code == 200
+        assert (await client.get(f"{API}/v1/employees/{ines['uuid']}", headers=ines_hdr)).status_code == 200
+
+        r_term = await client.post(
+            f"{API}/v1/employees/{ines['uuid']}/terminations",
+            headers=ADMIN_HEADERS,
+            json={"effective_date": "2026-10-20"},
+        )
+        assert r_term.status_code == 201
+
+        for path in ("/v1/token_info", f"/v1/employees/{ines['uuid']}", f"/v1/companies/{company_uuid}"):
+            r_revoked = await client.get(f"{API}{path}", headers=ines_hdr)
+            assert r_revoked.status_code in (401, 403), f"Expected 401/403 on {path}"
+            assert r_revoked.json().get("errors")
+
+
+@pytest.mark.asyncio
+async def test_self_service_duplicate_email_rejected(make_client: Any) -> None:
+    async with make_client("gusto") as client:
+        ids = _seed_lookup(client.hub)
+        maya = ids["by_world"]["p018"]
+        aisha = ids["by_world"]["p007"]
+        maya_hdr = bearer(await mint(client, API, user="p018"))
+
+        r_dup = await client.put(
+            f"{API}/v1/employees/{maya['uuid']}",
+            headers=maya_hdr,
+            json={"version": maya["version"], "email": aisha["email"]},
+        )
+        assert r_dup.status_code == 422
+        assert r_dup.json().get("errors")
+
+        current = (await client.get(f"{API}/v1/employees/{maya['uuid']}", headers=maya_hdr)).json()
+        assert current["email"] == maya["email"]
+        assert current["version"] == maya["version"]

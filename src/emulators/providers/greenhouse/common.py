@@ -334,14 +334,59 @@ def can_manage_job(ctx: ProviderContext, auth: AuthContext, job: Record) -> bool
     return is_on_job_hiring_team(auth.user, job)
 
 
+def _candidate_jobs(ctx: ProviderContext, apps: list[Record]) -> list[Record]:
+    """Return unique job records across all applications for a candidate."""
+    jobs: list[Record] = []
+    seen: set[int] = set()
+    for app_rec in apps:
+        for job in _app_jobs(ctx, app_rec):
+            jid = int(job["id"])
+            if jid not in seen:
+                seen.add(jid)
+                jobs.append(job)
+    return jobs
+
+
+def _can_access_confidential_jobs(auth: AuthContext, jobs: list[Record]) -> bool:
+    """Fail-closed check: caller must be on the hiring team of every confidential job in ``jobs``."""
+    if auth.is_site_admin:
+        return True
+    return all(is_on_job_hiring_team(auth.user, j) for j in jobs if j.get("confidential"))
+
+
+def _can_access_candidate_confidential_jobs(
+    ctx: ProviderContext, auth: AuthContext, candidate_id: int
+) -> bool:
+    """Fail-closed check across all of a candidate's applications for confidential jobs."""
+    if auth.is_site_admin:
+        return True
+    jobs = _candidate_jobs(ctx, candidate_applications(ctx, candidate_id))
+    return _can_access_confidential_jobs(auth, jobs)
+
+
 def can_read_application(ctx: ProviderContext, auth: AuthContext, app_rec: Record) -> bool:
     """Fail-closed read ACL for an application."""
     if auth.is_site_admin:
         return True
+    cid = int(app_rec["candidate_id"])
+    if not _can_access_candidate_confidential_jobs(ctx, auth, cid):
+        return False
     jobs = _app_jobs(ctx, app_rec)
     if not jobs:
+        cand = ctx.store["candidates"].get(str(cid))
+        if cand is not None and cand.get("is_private"):
+            recruiter = cand.get("recruiter") or {}
+            coordinator = cand.get("coordinator") or {}
+            return int(auth.user["id"]) in {recruiter.get("id"), coordinator.get("id")}
         return is_hiring_manager_or_job_admin(ctx, auth.user)
     if any(j.get("confidential") for j in jobs):
+        return _can_access_confidential_jobs(auth, jobs)
+    cand = ctx.store["candidates"].get(str(cid))
+    if cand is not None and cand.get("is_private"):
+        recruiter = cand.get("recruiter") or {}
+        coordinator = cand.get("coordinator") or {}
+        if int(auth.user["id"]) in {recruiter.get("id"), coordinator.get("id")}:
+            return True
         return any(is_on_job_hiring_team(auth.user, j) for j in jobs)
     if is_hiring_manager_or_job_admin(ctx, auth.user):
         return True
@@ -354,7 +399,11 @@ def can_manage_application(ctx: ProviderContext, auth: AuthContext, app_rec: Rec
     """Fail-closed mutation ACL for pipeline transitions, hiring, rejection, and offers."""
     if auth.is_site_admin:
         return True
+    if not _can_access_candidate_confidential_jobs(ctx, auth, int(app_rec["candidate_id"])):
+        return False
     jobs = _app_jobs(ctx, app_rec)
+    if not _can_access_confidential_jobs(auth, jobs):
+        return False
     return any(is_on_job_hiring_team(auth.user, j) for j in jobs)
 
 
@@ -364,11 +413,20 @@ def candidate_applications(ctx: ProviderContext, candidate_id: int) -> list[Reco
 
 
 def can_read_candidate(ctx: ProviderContext, auth: AuthContext, cand: Record) -> bool:
-    """Fail-closed read ACL for a candidate. Never leaks confidential-search-only candidates."""
+    """Fail-closed read ACL for a candidate. Never leaks confidential or private candidates."""
     if auth.is_site_admin:
         return True
     apps = candidate_applications(ctx, int(cand["id"]))
     if apps:
+        jobs = _candidate_jobs(ctx, apps)
+        if any(j.get("confidential") for j in jobs):
+            return _can_access_confidential_jobs(auth, jobs)
+        if cand.get("is_private"):
+            recruiter = cand.get("recruiter") or {}
+            coordinator = cand.get("coordinator") or {}
+            if int(auth.user["id"]) in {recruiter.get("id"), coordinator.get("id")}:
+                return True
+            return any(is_on_job_hiring_team(auth.user, j) for j in jobs)
         return any(can_read_application(ctx, auth, a) for a in apps)
     # Prospect with no applications yet:
     if cand.get("is_private"):
@@ -384,6 +442,9 @@ def can_manage_candidate(ctx: ProviderContext, auth: AuthContext, cand: Record) 
         return True
     apps = candidate_applications(ctx, int(cand["id"]))
     if apps:
+        jobs = _candidate_jobs(ctx, apps)
+        if not _can_access_confidential_jobs(auth, jobs):
+            return False
         return any(can_manage_application(ctx, auth, a) for a in apps)
     if cand.get("is_private"):
         recruiter = cand.get("recruiter") or {}
@@ -398,11 +459,11 @@ def can_read_interview(ctx: ProviderContext, auth: AuthContext, iv: Record) -> b
     app_rec = ctx.store["applications"].get(str(iv["application_id"]))
     if app_rec is None:
         return False
-    jobs = _app_jobs(ctx, app_rec)
-    if any(j.get("confidential") for j in jobs) and not any(
-        is_on_job_hiring_team(auth.user, j) for j in jobs
-    ):
+    if not _can_access_candidate_confidential_jobs(ctx, auth, int(app_rec["candidate_id"])):
         return False
+    jobs = _app_jobs(ctx, app_rec)
+    if any(j.get("confidential") for j in jobs):
+        return _can_access_confidential_jobs(auth, jobs)
     if any(is_on_job_hiring_team(auth.user, j) for j in jobs):
         return True
     uid = int(auth.user["id"])
@@ -418,11 +479,11 @@ def can_read_scorecard(ctx: ProviderContext, auth: AuthContext, sc: Record) -> b
     app_rec = ctx.store["applications"].get(str(sc["application_id"]))
     if app_rec is None:
         return False
-    jobs = _app_jobs(ctx, app_rec)
-    if any(j.get("confidential") for j in jobs) and not any(
-        is_on_job_hiring_team(auth.user, j) for j in jobs
-    ):
+    if not _can_access_candidate_confidential_jobs(ctx, auth, int(app_rec["candidate_id"])):
         return False
+    jobs = _app_jobs(ctx, app_rec)
+    if any(j.get("confidential") for j in jobs):
+        return _can_access_confidential_jobs(auth, jobs)
     if any(is_on_job_hiring_team(auth.user, j) for j in jobs):
         return True
     uid = int(auth.user["id"])
@@ -440,18 +501,24 @@ def can_read_offer(ctx: ProviderContext, auth: AuthContext, offer: Record) -> bo
 
 
 def can_read_note(ctx: ProviderContext, auth: AuthContext, cand: Record, note: Record) -> bool:
-    """Private notes are visible only to Site Admins, the note author, or job hiring team (unless admin_only)."""
+    """Private notes are visible only to Site Admins, the note author, or hiring team across all jobs."""
     if auth.is_site_admin:
         return True
+    if not can_read_candidate(ctx, auth, cand):
+        return False
     is_priv = bool(note.get("private")) or note.get("visibility") in ("private", "admin_only")
     if not is_priv:
         return True
+    if note.get("visibility") == "admin_only":
+        return False
     author_id = (note.get("user") or {}).get("id")
     if author_id is not None and int(author_id) == int(auth.user["id"]):
         return True
-    if note.get("visibility") == "admin_only":
-        return False
-    return can_manage_candidate(ctx, auth, cand)
+    apps = candidate_applications(ctx, int(cand["id"]))
+    if apps:
+        return all(can_manage_application(ctx, auth, a) for a in apps)
+    recruiter = cand.get("recruiter") or {}
+    return recruiter.get("id") is not None and int(auth.user["id"]) == int(recruiter["id"])
 
 
 # -- Wire projections ----------------------------------------------------------

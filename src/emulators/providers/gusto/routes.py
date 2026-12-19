@@ -20,6 +20,71 @@ from emulators.providers.gusto import common as c
 from emulators.providers.gusto.payroll import calculate_payroll, submit_payroll
 
 
+def _authenticate_with_scope(request: Request, ctx: ProviderContext, required_scope: str) -> c.Actor:
+    """Authenticate the request and enforce that the token carries ``required_scope``."""
+    actor = c.authenticate(request, ctx)
+    if required_scope not in actor.scopes:
+        raise c.gusto_error(403, f"Access token is missing required scope '{required_scope}'.")
+    return actor
+
+
+def _normalize_email(raw: Any, field_name: str) -> str | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise c.gusto_error(422, f"{field_name} must be a string.", error_key="invalid_attribute_value")
+    cleaned = raw.strip()
+    return cleaned or None
+
+
+def _canonical_email(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip().casefold()
+    return cleaned or None
+
+
+def _validate_unique_employee_emails(
+    ctx: ProviderContext,
+    *,
+    email: str | None = None,
+    work_email: str | None = None,
+    exclude_employee_uuid: str | None = None,
+) -> None:
+    """Reject duplicate employee ``email`` or ``work_email`` values (case-insensitive)."""
+    candidates: list[tuple[str, str, str]] = []
+    if email is not None:
+        canon = _canonical_email(email)
+        if canon is not None:
+            candidates.append(("email", email, canon))
+    if work_email is not None:
+        canon = _canonical_email(work_email)
+        if canon is not None:
+            candidates.append(("work_email", work_email, canon))
+    if not candidates:
+        return
+
+    existing_emails: set[str] = set()
+    for existing in ctx.store["employees"]:
+        if exclude_employee_uuid and existing["uuid"] == exclude_employee_uuid:
+            continue
+        for field in ("email", "work_email"):
+            canon = _canonical_email(existing.get(field))
+            if canon is not None:
+                existing_emails.add(canon)
+
+    for field_name, raw_val, canon in candidates:
+        if canon in existing_emails:
+            raise c.gusto_error(
+                422,
+                f"Employee {field_name} '{raw_val}' is already in use.",
+                error_key="duplicate_email",
+                category="invalid_attribute_value",
+                entity_type="Employee",
+                entity_uuid=exclude_employee_uuid,
+            )
+
+
 def _require_str(body: dict[str, Any], key: str, *, label: str | None = None) -> str:
     val = body.get(key)
     if not isinstance(val, str) or not val.strip():
@@ -225,13 +290,13 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.get("/v1/companies/{company_id}")
     async def get_company(request: Request, company_id: str) -> dict[str, Any]:
-        c.authenticate(request, ctx)
+        _authenticate_with_scope(request, ctx, "companies:read")
         comp = c.require_company(ctx, company_id)
         return c.serialize_company(ctx, comp)
 
     @app.get("/v1/companies/{company_id}/locations")
     async def list_locations(request: Request, company_id: str, page: int = 1, per: int = 25) -> JSONResponse:
-        c.authenticate(request, ctx)
+        _authenticate_with_scope(request, ctx, "locations:read")
         c.require_company(ctx, company_id)
         locs = [c.serialize_location(loc) for loc in ctx.store["locations"].where(company_uuid=company_id)]
         sliced, headers = c.paginate(locs, page, per)
@@ -241,7 +306,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def create_location(
         request: Request, company_id: str, body: dict[str, Any] = Body(...)
     ) -> JSONResponse:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "locations:write")
         c.require_admin(actor)
         c.require_company(ctx, company_id)
 
@@ -295,7 +360,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.get("/v1/companies/{company_id}/departments")
     async def list_departments(request: Request, company_id: str) -> list[dict[str, Any]]:
-        c.authenticate(request, ctx)
+        _authenticate_with_scope(request, ctx, "departments:read")
         c.require_company(ctx, company_id)
         return [
             c.serialize_department(ctx, dept)
@@ -306,7 +371,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def create_department(
         request: Request, company_id: str, body: dict[str, Any] = Body(...)
     ) -> JSONResponse:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "departments:write")
         c.require_admin(actor)
         c.require_company(ctx, company_id)
         title = _require_str(body, "title")
@@ -343,7 +408,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.get("/v1/departments/{department_uuid}")
     async def get_department(request: Request, department_uuid: str) -> dict[str, Any]:
-        c.authenticate(request, ctx)
+        _authenticate_with_scope(request, ctx, "departments:read")
         dept = ctx.store["departments"].get(department_uuid)
         if dept is None:
             raise c.gusto_error(
@@ -358,7 +423,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def update_department(
         request: Request, department_uuid: str, body: dict[str, Any] = Body(...)
     ) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "departments:write")
         c.require_admin(actor)
         dept = ctx.store["departments"].get(department_uuid)
         if dept is None:
@@ -399,7 +464,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.delete("/v1/departments/{department_uuid}", status_code=204)
     async def delete_department(request: Request, department_uuid: str) -> Response:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "departments:write")
         c.require_admin(actor)
         dept = ctx.store["departments"].get(department_uuid)
         if dept is None:
@@ -430,7 +495,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
         terminated: str | None = None,
         search_term: str | None = None,
     ) -> JSONResponse:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "employees:read")
         c.require_admin(actor, "Listing company employees requires Payroll Admin privileges.")
         c.require_company(ctx, company_id)
 
@@ -456,14 +521,14 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def create_employee(
         request: Request, company_id: str, body: dict[str, Any] = Body(...)
     ) -> JSONResponse:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "employees:write")
         c.require_admin(actor, "Creating employees requires Payroll Admin privileges.")
         c.require_company(ctx, company_id)
 
         first_name = _require_str(body, "first_name")
         last_name = _require_str(body, "last_name")
-        email = str(body.get("email") or "").strip() or None
-        work_email = str(body.get("work_email") or email or "").strip() or None
+        email = _normalize_email(body.get("email"), "email")
+        work_email = _normalize_email(body.get("work_email"), "work_email") or email
         dob = _parse_iso_date(body["date_of_birth"], "date_of_birth") if body.get("date_of_birth") else None
         self_onboarding = bool(body.get("self_onboarding", False))
         onboarding_status = (
@@ -502,7 +567,9 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
             "_department_id": None,
             "_department_uuid": None,
         }
-        ctx.store["employees"].put(emp_rec)
+        with ctx.store.lock:
+            _validate_unique_employee_emails(ctx, email=email, work_email=work_email)
+            ctx.store["employees"].put(emp_rec)
 
         await c.emit_webhook_event(
             ctx,
@@ -515,7 +582,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.get("/v1/employees/{employee_id}")
     async def get_employee(request: Request, employee_id: str) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "employees:read")
         c.require_self_or_admin(actor, employee_id)
         emp = c.require_employee(ctx, employee_id)
         includes = c.parse_includes(request)
@@ -525,7 +592,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def update_employee(
         request: Request, employee_id: str, body: dict[str, Any] = Body(...)
     ) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "employees:write")
         c.require_self_or_admin(actor, employee_id)
         emp = c.require_employee(ctx, employee_id)
         c.require_version(
@@ -536,21 +603,39 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
         if not actor.is_admin and any(k in body for k in admin_only_fields):
             raise c.gusto_error(403, "Only Payroll Admins can modify restricted employee fields.")
 
+        has_email = "email" in body
+        has_work_email = "work_email" in body
+        new_email = _normalize_email(body["email"], "email") if has_email else None
+        new_work_email = _normalize_email(body["work_email"], "work_email") if has_work_email else None
+        new_dob = (
+            _parse_iso_date(body["date_of_birth"], "date_of_birth")
+            if "date_of_birth" in body and body["date_of_birth"] is not None
+            else None
+        )
+
         with ctx.store.lock:
+            _validate_unique_employee_emails(
+                ctx,
+                email=new_email if has_email else None,
+                work_email=new_work_email if has_work_email else None,
+                exclude_employee_uuid=employee_id,
+            )
             for field in (
                 "first_name",
                 "middle_initial",
                 "last_name",
                 "preferred_first_name",
-                "email",
-                "work_email",
                 "phone",
                 "payment_method",
             ):
                 if field in body:
                     emp[field] = body[field]
-            if "date_of_birth" in body and body["date_of_birth"] is not None:
-                emp["date_of_birth"] = _parse_iso_date(body["date_of_birth"], "date_of_birth")
+            if has_email:
+                emp["email"] = new_email
+            if has_work_email:
+                emp["work_email"] = new_work_email
+            if new_dob is not None:
+                emp["date_of_birth"] = new_dob
             if body.get("ssn"):
                 emp["has_ssn"] = True
             if "two_percent_shareholder" in body:
@@ -568,7 +653,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.delete("/v1/employees/{employee_id}", status_code=204)
     async def delete_employee(request: Request, employee_id: str) -> Response:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "employees:write")
         c.require_admin(actor, "Deleting employees requires Payroll Admin privileges.")
         emp = c.require_employee(ctx, employee_id)
 
@@ -591,6 +676,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
             for term in ctx.store["terminations"].where(employee_uuid=employee_id):
                 ctx.store["terminations"].delete(term["uuid"])
             ctx.store["employees"].delete(employee_id)
+            c.revoke_employee_grants(ctx, emp)
 
         await c.emit_webhook_event(
             ctx,
@@ -605,7 +691,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.get("/v1/employees/{employee_id}/jobs")
     async def list_employee_jobs(request: Request, employee_id: str) -> list[dict[str, Any]]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "jobs:read")
         c.require_self_or_admin(actor, employee_id)
         c.require_employee(ctx, employee_id)
         includes = c.parse_includes(request)
@@ -619,7 +705,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def create_job(
         request: Request, employee_id: str, body: dict[str, Any] = Body(...)
     ) -> JSONResponse:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "jobs:write")
         c.require_admin(actor)
         c.require_employee(ctx, employee_id)
 
@@ -648,7 +734,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.get("/v1/jobs/{job_id}")
     async def get_job(request: Request, job_id: str) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "jobs:read")
         job = c.require_job(ctx, job_id)
         c.require_self_or_admin(actor, job["employee_uuid"])
         includes = c.parse_includes(request)
@@ -656,7 +742,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.put("/v1/jobs/{job_id}")
     async def update_job(request: Request, job_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "jobs:write")
         c.require_admin(actor)
         job = c.require_job(ctx, job_id)
         c.require_version(body.get("version"), job["version"], entity_type="Job", entity_uuid=job_id)
@@ -678,7 +764,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.delete("/v1/jobs/{job_id}", status_code=204)
     async def delete_job(request: Request, job_id: str) -> Response:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "jobs:write")
         c.require_admin(actor)
         c.require_job(ctx, job_id)
         with ctx.store.lock:
@@ -693,7 +779,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def list_job_compensations(
         request: Request, job_id: str, page: int = 1, per: int = 25
     ) -> JSONResponse:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "compensations:read")
         job = c.require_job(ctx, job_id)
         c.require_self_or_admin(actor, job["employee_uuid"])
         rows = [c.serialize_compensation(comp) for comp in ctx.store["compensations"].where(job_uuid=job_id)]
@@ -704,7 +790,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def create_compensation(
         request: Request, job_id: str, body: dict[str, Any] = Body(...)
     ) -> JSONResponse:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "compensations:write")
         c.require_admin(actor)
         job = c.require_job(ctx, job_id)
         emp = c.require_employee(ctx, job["employee_uuid"])
@@ -763,7 +849,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.get("/v1/compensations/{compensation_id}")
     async def get_compensation(request: Request, compensation_id: str) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "compensations:read")
         comp = c.require_compensation(ctx, compensation_id)
         c.require_self_or_admin(actor, comp["employee_uuid"])
         return c.serialize_compensation(comp)
@@ -772,7 +858,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def update_compensation(
         request: Request, compensation_id: str, body: dict[str, Any] = Body(...)
     ) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "compensations:write")
         c.require_admin(actor)
         comp = c.require_compensation(ctx, compensation_id)
         c.require_version(
@@ -821,7 +907,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.get("/v1/employees/{employee_id}/onboarding_status")
     async def get_onboarding_status(request: Request, employee_id: str) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "employee_onboarding:read")
         c.require_self_or_admin(actor, employee_id)
         emp = c.require_employee(ctx, employee_id)
         return c.serialize_onboarding_status(ctx, emp)
@@ -830,7 +916,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def update_onboarding_status(
         request: Request, employee_id: str, body: dict[str, Any] = Body(...)
     ) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "employee_onboarding:write")
         c.require_admin(actor)
         emp = c.require_employee(ctx, employee_id)
 
@@ -854,7 +940,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.get("/v1/employees/{employee_id}/terminations")
     async def list_terminations(request: Request, employee_id: str) -> list[dict[str, Any]]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "terminations:read")
         c.require_self_or_admin(actor, employee_id)
         c.require_employee(ctx, employee_id)
         return [
@@ -865,7 +951,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def create_termination(
         request: Request, employee_id: str, body: dict[str, Any] = Body(...)
     ) -> JSONResponse:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "terminations:write")
         c.require_admin(actor)
         emp = c.require_employee(ctx, employee_id)
 
@@ -889,6 +975,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
                     "run_termination_payroll": run_term_payroll,
                 }
             )
+            c.revoke_employee_grants(ctx, emp)
 
         await c.emit_webhook_event(
             ctx,
@@ -905,7 +992,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.get("/v1/companies/{company_id}/pay_schedules")
     async def list_pay_schedules(request: Request, company_id: str) -> list[dict[str, Any]]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "pay_schedules:read")
         c.require_admin(actor, "Viewing pay schedules requires Payroll Admin privileges.")
         c.require_company(ctx, company_id)
         return [
@@ -922,7 +1009,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
         end_date: str | None = None,
         date_filter_by: str = "pay_period",
     ) -> list[dict[str, Any]]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "payrolls:read")
         c.require_admin(actor, "Listing company payrolls requires Payroll Admin privileges.")
         c.require_company(ctx, company_id)
 
@@ -970,7 +1057,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.get("/v1/companies/{company_id}/payrolls/{payroll_id}")
     async def get_payroll(request: Request, company_id: str, payroll_id: str) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "payrolls:read")
         c.require_admin(actor, "Viewing payroll details requires Payroll Admin privileges.")
         payroll = _require_company_payroll(company_id, payroll_id)
         return c.serialize_payroll(payroll)
@@ -979,7 +1066,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def update_payroll(
         request: Request, company_id: str, payroll_id: str, body: dict[str, Any] = Body(...)
     ) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "payrolls:write")
         c.require_admin(actor, "Updating payroll requires Payroll Admin privileges.")
         payroll = _require_company_payroll(company_id, payroll_id)
 
@@ -1081,7 +1168,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.put("/v1/companies/{company_id}/payrolls/{payroll_id}/calculate")
     async def calculate_payroll_route(request: Request, company_id: str, payroll_id: str) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "payrolls:write")
         c.require_admin(actor, "Calculating payroll requires Payroll Admin privileges.")
         payroll = _require_company_payroll(company_id, payroll_id)
 
@@ -1101,7 +1188,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.put("/v1/companies/{company_id}/payrolls/{payroll_id}/submit")
     async def submit_payroll_route(request: Request, company_id: str, payroll_id: str) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "payrolls:run")
         c.require_admin(actor, "Submitting payroll requires Payroll Admin privileges.")
         payroll = _require_company_payroll(company_id, payroll_id)
         await submit_payroll(ctx, payroll)
@@ -1119,7 +1206,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
         per: int = 25,
         is_active: str | None = None,
     ) -> JSONResponse:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "contractors:read")
         c.require_admin(actor, "Viewing contractors requires Payroll Admin privileges.")
         c.require_company(ctx, company_id)
 
@@ -1136,7 +1223,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def create_contractor(
         request: Request, company_id: str, body: dict[str, Any] = Body(...)
     ) -> JSONResponse:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "contractors:write")
         c.require_admin(actor)
         c.require_company(ctx, company_id)
 
@@ -1208,7 +1295,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.get("/v1/contractors/{contractor_id}")
     async def get_contractor(request: Request, contractor_id: str) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "contractors:read")
         c.require_admin(actor)
         con = ctx.store["contractors"].get(contractor_id)
         if con is None:
@@ -1224,7 +1311,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def update_contractor(
         request: Request, contractor_id: str, body: dict[str, Any] = Body(...)
     ) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "contractors:write")
         c.require_admin(actor)
         con = ctx.store["contractors"].get(contractor_id)
         if con is None:
@@ -1289,7 +1376,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def list_company_benefits(
         request: Request, company_id: str, active: str | None = None
     ) -> list[dict[str, Any]]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "company_benefits:read")
         c.require_admin(actor)
         c.require_company(ctx, company_id)
         active_filter = c.parse_bool_param(active, "active")
@@ -1303,7 +1390,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def create_company_benefit(
         request: Request, company_id: str, body: dict[str, Any] = Body(...)
     ) -> JSONResponse:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "company_benefits:write")
         c.require_admin(actor)
         c.require_company(ctx, company_id)
 
@@ -1339,7 +1426,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.get("/v1/companies/{company_id}/time_off_policies")
     async def list_time_off_policies(request: Request, company_id: str) -> list[dict[str, Any]]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "time_off_policies:read")
         c.require_admin(actor)
         c.require_company(ctx, company_id)
         return [
@@ -1353,13 +1440,13 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.get("/v1/webhook_subscriptions")
     async def list_webhook_subscriptions(request: Request) -> list[dict[str, Any]]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "webhook_subscriptions:read")
         c.require_admin(actor)
         return [c.serialize_webhook_subscription(s) for s in ctx.store["webhook_subscriptions"]]
 
     @app.post("/v1/webhook_subscriptions", status_code=201)
     async def create_webhook_subscription(request: Request, body: dict[str, Any] = Body(...)) -> JSONResponse:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "webhook_subscriptions:write")
         c.require_admin(actor)
 
         url = _validate_url(body.get("url"))
@@ -1382,7 +1469,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.get("/v1/webhook_subscriptions/{subscription_uuid}")
     async def get_webhook_subscription(request: Request, subscription_uuid: str) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "webhook_subscriptions:read")
         c.require_admin(actor)
         sub = ctx.store["webhook_subscriptions"].get(subscription_uuid)
         if sub is None:
@@ -1398,7 +1485,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def update_webhook_subscription(
         request: Request, subscription_uuid: str, body: dict[str, Any] = Body(...)
     ) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "webhook_subscriptions:write")
         c.require_admin(actor)
         sub = ctx.store["webhook_subscriptions"].get(subscription_uuid)
         if sub is None:
@@ -1414,7 +1501,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.delete("/v1/webhook_subscriptions/{subscription_uuid}", status_code=204)
     async def delete_webhook_subscription(request: Request, subscription_uuid: str) -> Response:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "webhook_subscriptions:write")
         c.require_admin(actor)
         sub = ctx.store["webhook_subscriptions"].get(subscription_uuid)
         if sub is None:
@@ -1431,7 +1518,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
     async def verify_webhook_subscription(
         request: Request, subscription_uuid: str, body: dict[str, Any] = Body(...)
     ) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "webhook_subscriptions:write")
         c.require_admin(actor)
         sub = ctx.store["webhook_subscriptions"].get(subscription_uuid)
         if sub is None:
@@ -1457,7 +1544,7 @@ def register_api_routes(app: FastAPI, ctx: ProviderContext) -> None:
 
     @app.get("/v1/webhook_subscriptions/{subscription_uuid}/request_verification_token")
     async def request_verification_token(request: Request, subscription_uuid: str) -> dict[str, Any]:
-        actor = c.authenticate(request, ctx)
+        actor = _authenticate_with_scope(request, ctx, "webhook_subscriptions:read")
         c.require_admin(actor)
         sub = ctx.store["webhook_subscriptions"].get(subscription_uuid)
         if sub is None:

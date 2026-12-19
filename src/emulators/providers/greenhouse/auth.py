@@ -62,13 +62,20 @@ def _context_from_grant(ctx: ProviderContext, grant: Any) -> c.AuthContext:
 def resolve_on_behalf_of(request: Request, ctx: ProviderContext, auth: c.AuthContext) -> Record:
     """Resolve Greenhouse's ``On-Behalf-Of: <greenhouse_user_id>`` audit header on write operations.
 
-    When provided, MUST reference an existing Greenhouse user ID (HTTP 400 otherwise).
-    When omitted, defaults to the authenticated principal's user record.
+    Site Admins and Harvest API-key callers may act on behalf of any active user (HTTP 400 if
+    missing or disabled). Delegated non-admin users may only specify their own user ID (HTTP 403
+    otherwise). When omitted, defaults to the authenticated principal's user record.
     """
     raw = request.headers.get("on-behalf-of")
     if raw is None or raw.strip() == "":
         return auth.user
     uid = c.parse_int_id(raw, field="On-Behalf-Of")
+    if not (auth.is_site_admin or auth.via_api_key) and uid != int(auth.user["id"]):
+        raise c.gh_error(
+            403,
+            "Forbidden: delegated users may only set On-Behalf-Of to their own user ID.",
+            field="On-Behalf-Of",
+        )
     target = ctx.store["users"].get(str(uid))
     if target is None:
         raise c.gh_error(

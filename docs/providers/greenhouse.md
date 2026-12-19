@@ -28,6 +28,7 @@ deterministically from the shared Halcyon Advisory Group organisation.
 3. **`On-Behalf-Of` Audit Header**:
    - All Harvest write endpoints (`POST`, `PATCH`, `DELETE`) accept Greenhouse's `On-Behalf-Of: <greenhouse_user_id>` header to audit who performed the change.
    - Supplying an unknown, disabled, or non-integer user ID returns HTTP `400` with `errors[0].field == "On-Behalf-Of"`.
+   - A delegated non-admin can act only as themselves. The same rule applies to the author of a candidate note.
 4. **Public Job Board API (`boards-api.greenhouse.io`)**:
    - All `/v1/boards/{board_token}/...` endpoints are publicly readable **without authentication** and expose only `open`, non-confidential jobs.
 
@@ -86,6 +87,10 @@ Seeded deterministically from `ctx.world`:
 - **Interviews, Scorecards & Offers**: Scheduled interviews (incorporating any `world.meetings` with `kind == "interview"` plus 14 Halcyon interviews), 12 scorecards covering all 4 recommendations (`strong_yes`, `yes`, `no`, `definitely_not`), and 5 offers (`unresolved`, `accepted`, `deprecated`).
 
 ### Fail-Closed RBAC Tiers
+
+Creating an application for an existing candidate requires permission to manage both
+the candidate and the job. Creating a candidate with an application also requires
+permission to manage the job.
 
 - **Site Admins** (`person.is_admin` or Harvest admin API key or `app_only` token): Full access to all jobs (including `confidential: true`), candidates, private notes, scorecards, offers, pipeline transitions, and webhooks.
 - **Hiring Managers / Job Admins** (members of a job's `hiring_team`): Can read non-confidential jobs and confidential jobs where they are on `hiring_team`; can manage pipeline transitions and view/edit offers **only** on jobs where they are in `hiring_team`. Reading confidential jobs or offers on unrelated jobs returns `403`.

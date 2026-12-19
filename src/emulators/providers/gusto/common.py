@@ -345,16 +345,25 @@ def resolve_employee(ctx: ProviderContext, identifier: str | None) -> Record | N
     if not identifier:
         return None
     needle = str(identifier).strip()
+    if not needle:
+        return None
     lower = needle.lower()
     for emp in ctx.store["employees"]:
+        email = (emp.get("email") or "").strip().lower()
+        username = (emp.get("_username") or "").strip().lower()
         if (
             emp["uuid"] == needle
             or emp.get("_world_id") == needle
-            or (emp.get("email") or "").lower() == lower
-            or (emp.get("_username") or "").lower() == lower
+            or (email and email == lower)
+            or (username and username == lower)
         ):
             return emp
     return None
+
+
+def revoke_employee_grants(ctx: ProviderContext, emp: Record) -> int:
+    """Use the same canonical principal as the authorization and token endpoints."""
+    return ctx.tokens.revoke_user(emp.get("_world_id") or emp["uuid"])
 
 
 def is_employee_payroll_admin(emp: Record | None) -> bool:
@@ -387,6 +396,10 @@ def authenticate(request: Request, ctx: ProviderContext) -> Actor:
             primary_emp = resolve_employee(
                 ctx, ctx.store.meta.get("primary_admin_world_id") or DEFAULT_ADMIN_WORLD_ID
             )
+            if primary_emp is not None and primary_emp.get("terminated"):
+                raise gusto_error(401, "Token principal is terminated.")
+            if primary_emp is None and len(ctx.store["employees"]) > 0:
+                raise gusto_error(401, "Token principal no longer exists.")
             return Actor(
                 token=token,
                 client_id=DEFAULT_CLIENT_ID,
@@ -402,7 +415,7 @@ def authenticate(request: Request, ctx: ProviderContext) -> Actor:
         raise gusto_error(401, "Invalid or revoked access token.")
 
     is_default = bool(grant.extra.get("default_token"))
-    scopes = tuple(grant.scopes or DEFAULT_SCOPES)
+    scopes = tuple(grant.scopes)
     if grant.app_only and not grant.user_id:
         return Actor(
             token=token,
@@ -416,8 +429,10 @@ def authenticate(request: Request, ctx: ProviderContext) -> Actor:
         )
 
     emp = resolve_employee(ctx, grant.user_id)
-    if emp is None and not is_default:
+    if emp is None:
         raise gusto_error(401, "Token principal no longer exists.")
+    if emp.get("terminated"):
+        raise gusto_error(401, "Token principal is terminated.")
 
     is_admin = is_default or grant.app_only or is_employee_payroll_admin(emp)
     return Actor(
