@@ -144,7 +144,7 @@ def _activity(when: datetime, amount: float, currency: str) -> Record:
 
 def _parse_symbol_id(raw: str) -> int:
     text = raw.strip()
-    if not text.isascii() or not text.isdigit():
+    if len(text) > 20 or not text.isascii() or not text.isdigit():
         raise _fail(1002)
     value = int(text)
     if value <= 0:
@@ -414,7 +414,7 @@ class Questrade(Provider):
             offset = 0
             if offset_raw is not None:
                 text = offset_raw.strip()
-                if not text.isascii() or not text.isdigit():
+                if len(text) > 20 or not text.isascii() or not text.isdigit():
                     raise _fail(1002)
                 offset = int(text)
             matched: list[Record] = []
@@ -480,7 +480,7 @@ class Questrade(Provider):
             _owner(ctx, req, "read_md")
             try:
                 payload = await req.json()
-            except ValueError as exc:
+            except (ValueError, RecursionError) as exc:
                 raise _fail(1002) from exc
             option_ids = _parse_option_quote_ids(payload)
             rows: list[Record] = []
@@ -492,9 +492,13 @@ class Questrade(Provider):
             return {"quotes": rows}
 
         @app.get("/v1/markets/quotes")
-        @app.get("/v1/markets/quotes/{sid:int}")
-        async def quotes(req: Request, sid: int | None = None) -> Record:
-            return _select(ctx, req, str(sid) if sid is not None else None, quotes=True)
+        @app.get("/v1/markets/quotes/{sid}")
+        async def quotes(req: Request, sid: str | None = None) -> Record:
+            if sid == "options":
+                raise EmulatorError(405, self.error_body(405, "method_not_allowed", "Method Not Allowed"))
+            if sid is not None and "," in sid:
+                raise _fail(1002)
+            return _select(ctx, req, sid, quotes=True)
 
 
 PROVIDER = Questrade()

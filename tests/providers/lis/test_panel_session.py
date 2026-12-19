@@ -232,6 +232,13 @@ async def test_mutations_require_confirmation_and_persist(make_hub):
 
         # Receive: confirm required, abort leaves specimen untouched.
         _assert_panel(await session.handle(Aid("F10")), hidden=False)
+        review = _assert_panel(await session.handle(Aid("ENTER", 'notes="tube check" cond=hemolyzed')))
+        assert "hemolyzed" in _text(review) and "tube check" in _text(review)
+        await session.handle(Aid("F1"))
+        await session.handle(Aid("F8"))
+        resumed = _assert_panel(await session.handle(Aid("F12")))
+        assert "CONFIRMATION REQUIRED" in _text(resumed)
+        await session.handle(Aid("F12"))
         conf_rcv = _assert_panel(
             await session.handle(Aid("ENTER", "cond=acceptable vol=5.0 loc=R-02/B-01/A2")),
             hidden=False,

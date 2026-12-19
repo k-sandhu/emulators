@@ -1215,7 +1215,7 @@ _DESKTOP_HTML = r"""<!doctype html>
     const onReturnTab = !$("viewReturn").classList.contains("hidden");
 
     $("btnSave").disabled = !(onReturnTab && hasRet && !isLocked && dirtyFields.size > 0);
-    $("btnCalc").disabled = !(onReturnTab && hasRet);
+    $("btnCalc").disabled = !(onReturnTab && hasRet && !isLocked);
     $("btnSubmitReview").disabled = !(onReturnTab && hasRet && !isLocked && caps.submit_review);
     $("btnReview").disabled = !(onReturnTab && hasRet && !isLocked && caps.review);
     $("btnMarkReady").disabled = !(onReturnTab && hasRet && !isLocked && caps.mark_ready);
@@ -1807,7 +1807,7 @@ _DESKTOP_HTML = r"""<!doctype html>
   }
 
   async function calcReturn() {
-    if (!activeReturn) return;
+    if (!activeReturn || activeReturn.status === "Ready for Filing") return;
     if (!confirmDiscardUnsaved("recalculate")) return;
     const epoch = sessionEpoch;
     const retId = activeReturn.id;
@@ -2157,7 +2157,7 @@ _DESKTOP_HTML = r"""<!doctype html>
       return;
     }
     if (e.key === "F9") {
-      if (activeReturn) {
+      if (!$("btnCalc").disabled) {
         e.preventDefault();
         calcReturn();
       }

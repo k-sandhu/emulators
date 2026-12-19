@@ -70,6 +70,15 @@ def test_unsaved_edits_guards_in_note_workflow_and_navigation() -> None:
     assert '$("userSwitch").value = currentUserId;' in user_switch
 
 
+def test_calculate_shortcut_respects_tab_and_return_lock() -> None:
+    html = render_desktop_ui()
+    assert '$("btnCalc").disabled = !(onReturnTab && hasRet && !isLocked)' in html
+    shortcut = _between(html, 'if (e.key === "F9")', "calcReturn();")
+    assert 'if (!$("btnCalc").disabled)' in shortcut
+    calculate = _between(html, "async function calcReturn(", "await api(")
+    assert 'activeReturn.status === "Ready for Filing"' in calculate
+
+
 def test_session_epoch_and_abort_guards_prevent_stale_responses() -> None:
     html = render_desktop_ui()
 

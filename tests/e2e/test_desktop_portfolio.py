@@ -111,6 +111,7 @@ async def test_broker_grant_journal_and_empty_portfolio() -> None:
             "https://login.questrade.com/oauth2/token?grant_type=refresh_token&refresh_token=local-marker"
         )
         await c.post("https://login.questrade.com/oauth2/revoke", data={"token": "local-marker"})
+        await c.post("https://login.questrade.com/OAuth2//token", data={"refresh_token": "local-marker"})
         await c.post(
             "https://api.alpaca.markets/oauth/token",
             data={"client_secret": "local-marker", "code": "local-marker"},
