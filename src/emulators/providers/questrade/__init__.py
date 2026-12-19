@@ -13,6 +13,7 @@ from emulators.core.clock import parse_instant
 from emulators.core.errors import EmulatorError
 from emulators.core.provider import Provider, ProviderContext, url_for_host
 from emulators.core.store import Record
+from emulators.providers.questrade.options import reprice_underlying_options, seed_options
 
 ERRORS = {
     1001: "Invalid endpoint.",
@@ -42,11 +43,12 @@ def _money(amount: Decimal) -> float:
     return float(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
-def _owner(ctx: ProviderContext, req: Request, scope: str = "read_acc") -> str:
+def _owner(ctx: ProviderContext, req: Request, *scopes: str) -> str:
+    wanted = scopes or ("read_acc",)
     grant = ctx.tokens.resolve(bearer_token(req))
     if not grant:
         raise _fail(1017 if "authorization" in req.headers else 1014)
-    if grant.app_only or (grant.scopes and not grant.has_scope(scope)):
+    if grant.app_only or (grant.scopes and not grant.has_scope(*wanted)):
         raise _fail(1016)
     for p in ctx.world.active_employees:
         if grant.user_id in (p.id, p.email):
@@ -140,17 +142,73 @@ def _activity(when: datetime, amount: float, currency: str) -> Record:
     }
 
 
-def _select(ctx: ProviderContext, req: Request, sid: str | None, *, quotes: bool = False) -> Record:
-    _owner(ctx, req, "read_md" if quotes else "read_acc")
-    ids, names = req.query_params.get("ids"), req.query_params.get("names")
-    if sum(bool(s) for s in (sid, ids, names)) != 1 or (names and quotes):
+def _parse_symbol_id(raw: str) -> int:
+    text = raw.strip()
+    if not text.isascii() or not text.isdigit():
         raise _fail(1002)
-    items = []
-    for key in (sid or ids or names).split(","):
-        symbol = ctx.store["symbols"].first(symbol=key.upper()) if names else ctx.store["symbols"].get(key)
+    value = int(text)
+    if value <= 0:
+        raise _fail(1002)
+    return value
+
+
+def _parse_option_quote_ids(payload: object) -> list[int]:
+    if not isinstance(payload, dict):
+        raise _fail(1002)
+    raw_ids = payload.get("ids")
+    if raw_ids is None:
+        raise _fail(1004)
+    if not isinstance(raw_ids, list) or not 1 <= len(raw_ids) <= 100:
+        raise _fail(1002)
+    seen: set[int] = set()
+    option_ids: list[int] = []
+    for item in raw_ids:
+        if type(item) is not int or item <= 0 or item in seen:
+            raise _fail(1002)
+        seen.add(item)
+        option_ids.append(item)
+    return option_ids
+
+
+def _select(ctx: ProviderContext, req: Request, sid: str | None, *, quotes: bool = False) -> Record:
+    if quotes:
+        _owner(ctx, req, "read_md")
+    else:
+        _owner(ctx, req, "read_md", "read_acc")
+    ids, names = req.query_params.get("ids"), req.query_params.get("names")
+    if sum(s is not None for s in (sid, ids, names)) != 1 or (names is not None and quotes):
+        raise _fail(1002)
+    raw = sid if sid is not None else (ids if ids is not None else names)
+    assert raw is not None
+    parts = [part.strip() for part in raw.split(",")]
+    if not parts or any(not part for part in parts):
+        raise _fail(1002)
+    items: list[Record] = []
+    seen: set[int] = set()
+    for part in parts:
+        if names is not None:
+            upper = part.upper()
+            symbol = ctx.store["symbols"].first(symbol=upper)
+            if not symbol:
+                symbol = ctx.store["option_symbols"].first(symbol=upper)
+        else:
+            sym_id = _parse_symbol_id(part)
+            symbol = ctx.store["symbols"].get(str(sym_id))
+            if not symbol and not quotes:
+                symbol = ctx.store["option_symbols"].get(str(sym_id))
         if not symbol:
             raise _fail(1019)
-        items.append(ctx.store["quotes"].get(symbol["symbolId"]) if quotes else symbol)
+        symbol_id = int(symbol["symbolId"])
+        if symbol_id in seen:
+            continue
+        seen.add(symbol_id)
+        if quotes:
+            quote = ctx.store["quotes"].get(str(symbol_id))
+            if not quote:
+                raise _fail(1019)
+            items.append(quote)
+        else:
+            items.append(symbol)
     return {"quotes" if quotes else "symbols": items}
 
 
@@ -184,7 +242,10 @@ class Questrade(Provider):
             ttl=timedelta(days=7),
         )
         issuers = [ctx.world.org.name, *(c.name for c in ctx.world.clients)]
+        usd_stocks: list[tuple[int, Record, Decimal, str, str]] = []
         for i, name in enumerate(issuers):
+            entity_id = ctx.world.org.slug if not i else ctx.world.clients[i - 1].id
+            industry = ctx.world.org.industry if not i else ctx.world.clients[i - 1].industry
             for n, ccy in enumerate((USD, CAD)):
                 sid = 800000 + i * 2 + n
                 ticker = ("HAG" if not i else f"HAG{i:03}") + (".TO" if n else "")
@@ -200,8 +261,11 @@ class Questrade(Provider):
                     "currency": ccy,
                     "isTradable": True,
                     "isQuotable": True,
+                    "hasOptions": not n,
                 }
                 ctx.store["symbols"].put(symbol, key="symbolId")
+                if not n:
+                    usd_stocks.append((i, symbol, price, entity_id, industry))
                 ctx.store["quotes"].put(
                     {
                         "symbol": ticker,
@@ -225,6 +289,7 @@ class Questrade(Provider):
                     },
                     key="symbolId",
                 )
+        seed_options(ctx, usd_stocks)
         for i, p in enumerate(ctx.world.active_employees):
             for n, kind in enumerate(("Margin", "TFSA")):
                 number = str(71000001 + i * 2 + n)
@@ -332,20 +397,32 @@ class Questrade(Provider):
 
         @app.get("/v1/symbols/search")
         async def search(req: Request) -> Record:
-            _owner(ctx, req)
+            _owner(ctx, req, "read_md", "read_acc")
             prefix = req.query_params.get("prefix", "").casefold()
             if not prefix:
                 raise _fail(1004)
-            return {
-                "symbols": [
-                    s
-                    for s in ctx.store["symbols"]
-                    if any(
-                        word.casefold().startswith(prefix)
-                        for word in [s["symbol"], *s["description"].split()]
-                    )
-                ]
-            }
+            offset_raw = req.query_params.get("offset")
+            offset = 0
+            if offset_raw is not None:
+                text = offset_raw.strip()
+                if not text.isascii() or not text.isdigit():
+                    raise _fail(1002)
+                offset = int(text)
+            matched: list[Record] = []
+            for s in ctx.store["symbols"]:
+                words = [s["symbol"], *s["description"].split()]
+                if any(word.casefold().startswith(prefix) for word in words):
+                    matched.append(s)
+            return {"symbols": matched[offset:]}
+
+        @app.get("/v1/symbols/{sid}/options")
+        async def symbol_options(req: Request, sid: str) -> Record:
+            _owner(ctx, req, "read_md")
+            key = str(_parse_symbol_id(sid))
+            if not ctx.store["symbols"].get(key) and not ctx.store["option_symbols"].get(key):
+                raise _fail(1019)
+            chain = ctx.store["option_chains"].get(key)
+            return {"options": chain["options"] if chain else []}
 
         @app.get("/v1/symbols")
         @app.get("/v1/symbols/{sid}")
@@ -362,9 +439,14 @@ class Questrade(Provider):
             def at(hour: int, minute: int = 0) -> str:
                 return _stamp(today.replace(hour=hour, minute=minute, second=0, microsecond=0))
 
+            venues = {s["listingExchange"] for s in ctx.store["symbols"]}
+            for chain in ctx.store["option_chains"]:
+                for entry in chain["options"]:
+                    venues.add(entry["listingExchange"])
             rows = []
-            for name in sorted({s["listingExchange"] for s in ctx.store["symbols"]}):
+            for name in sorted(venues):
                 canadian = name == "TSX"
+                options_venue = name == "OPRA"
                 rows.append(
                     {
                         "name": name,
@@ -375,19 +457,35 @@ class Questrade(Provider):
                         "secondaryOrderRoutes": [name, "AUTO"],
                         "level1Feeds": [name],
                         "level2Feeds": [],
-                        "extendedStartTime": at(7 if canadian else 4),
+                        "extendedStartTime": at(9, 30) if options_venue else at(7 if canadian else 4),
                         "startTime": at(9, 30),
                         "endTime": at(16),
-                        "extendedEndTime": at(17 if canadian else 20),
+                        "extendedEndTime": at(16) if options_venue else at(17 if canadian else 20),
                         "snapQuotesLimit": 0,
                     }
                 )
             return {"markets": rows}
 
+        @app.post("/v1/markets/quotes/options")
+        async def option_quotes(req: Request) -> Record:
+            _owner(ctx, req, "read_md")
+            try:
+                payload = await req.json()
+            except ValueError as exc:
+                raise _fail(1002) from exc
+            option_ids = _parse_option_quote_ids(payload)
+            rows: list[Record] = []
+            for oid in option_ids:
+                quote = ctx.store["option_quotes"].get(str(oid))
+                if not quote:
+                    raise _fail(1019)
+                rows.append(quote)
+            return {"quotes": rows}
+
         @app.get("/v1/markets/quotes")
-        @app.get("/v1/markets/quotes/{sid}")
-        async def quotes(req: Request, sid: str | None = None) -> Record:
-            return _select(ctx, req, sid, quotes=True)
+        @app.get("/v1/markets/quotes/{sid:int}")
+        async def quotes(req: Request, sid: int | None = None) -> Record:
+            return _select(ctx, req, str(sid) if sid is not None else None, quotes=True)
 
 
 PROVIDER = Questrade()
@@ -427,12 +525,13 @@ def set_quote(ctx: ProviderContext, payload: Record) -> Record:
         raise _fail(1019)
     amount = _amount(payload, "price")
     price = float(amount)
+    stamp = _stamp(ctx.clock.now())
     row.update(
         lastTradePrice=price,
         lastTradePriceTrHrs=price,
         bidPrice=_money(amount - Decimal(".01")),
         askPrice=_money(amount + Decimal(".01")),
-        lastTradeTime=_stamp(ctx.clock.now()),
+        lastTradeTime=stamp,
         highPrice=max(price, row["highPrice"]),
         lowPrice=min(price, row["lowPrice"]),
         lastTradeTick="Up"
@@ -441,4 +540,5 @@ def set_quote(ctx: ProviderContext, payload: Record) -> Record:
         if price < row["lastTradePrice"]
         else "Equal",
     )
+    reprice_underlying_options(ctx, int(row["symbolId"]), price, stamp)
     return row

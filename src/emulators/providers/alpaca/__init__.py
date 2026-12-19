@@ -16,13 +16,13 @@ from . import book
 from .book import CENT, OPEN, Record, error, number, public
 from .data import build_data, instant, size
 from .oauth import build_oauth
+from .options import build_options
 
 
 def authenticate(ctx: ProviderContext, request: Request) -> Record:
     host = request.headers.get("x-forwarded-host", request.headers.get("host", "")).split(":")[0]
-    expected = (
-        "data.alpaca.markets" if request.url.path.startswith("/v2/stocks/") else "paper-api.alpaca.markets"
-    )
+    data_route = request.url.path.startswith(("/v2/stocks/", "/v1beta1/options/"))
+    expected = "data.alpaca.markets" if data_route else "paper-api.alpaca.markets"
     if host in ctx.provider.hosts and host != expected:
         raise error(404, "endpoint not found")
     if token := bearer_token(request):
@@ -101,6 +101,7 @@ class Alpaca(Provider):
             return authenticate(ctx, request)
 
         build_data(app, ctx, account)
+        build_options(app, ctx, account)
         build_oauth(app, ctx)
 
         @app.get("/v2/account")

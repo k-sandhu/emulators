@@ -130,6 +130,8 @@ class Usage:
             raw = request.headers.get("x-shopify-access-token") or raw
         elif self.ctx.name == "alphavantage":
             raw = request.query_params.get("apikey") or raw
+        elif self.ctx.name == "eodhd":
+            raw = request.query_params.get("api_token")
         elif self.ctx.name == "trello":
             raw = request.query_params.get("token") or raw
         elif self.ctx.name == "figma":

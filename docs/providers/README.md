@@ -1,7 +1,7 @@
 # Provider Reference
 
 See [System & MCP Coverage](../coverage.md) for the full domain matrix, [Native MCP Servers](mcp-servers.md)
-for all 58 built-in MCP 2025-03-26 servers, and the [official MCP inventory](mcp.md) for pinned upstream
+for all 68 built-in MCP 2025-03-26 servers, and the [official MCP inventory](mcp.md) for pinned upstream
 Node MCP packages.
 
 One page per emulator: hostnames, auth flows and test credentials, endpoint tables, seeded data
@@ -47,6 +47,16 @@ known gaps. Live credentials and seeded IDs for the current seed are always avai
 | Payments, Accounting & Financial Services | Alpaca Paper Trading and Market Data (`alpaca`, 44141) | [alpaca.md](alpaca.md) |
 | Payments, Accounting & Financial Services | Questrade (`questrade`, 44145) | [questrade.md](questrade.md) |
 | Payments, Accounting & Financial Services | Alpha Vantage (`alphavantage`, 44144) | [alphavantage.md](alphavantage.md) |
+| Desktop workflows | Drake Tax (Individual 1040) (`drake`, 44170) | [drake.md](drake.md) |
+| Desktop workflows | CCH Axcess Tax (`cch`, 44171) | [cch.md](cch.md) |
+| Desktop workflows | Bloomberg Terminal (`bloomberg`, 44172) | [bloomberg.md](bloomberg.md) |
+| Portfolio data | Yahoo Finance (`yahoofinance`, 44173) | [yahoofinance.md](yahoofinance.md) |
+| Portfolio data | Nasdaq (`nasdaq`, 44174) | [nasdaq.md](nasdaq.md) |
+| Portfolio data | Macro Data (Bank of Canada & FRED) (`macrodata`, 44175) | [macrodata.md](macrodata.md) |
+| Portfolio data | Market Reference Files (`marketfiles`, 44176) | [marketfiles.md](marketfiles.md) |
+| Portfolio data | Crypto Markets (Binance Spot & Deribit Options) (`cryptomarkets`, 44177) | [cryptomarkets.md](cryptomarkets.md) |
+| Portfolio data | Prediction Markets (`predictionmarkets`, 44178) | [predictionmarkets.md](predictionmarkets.md) |
+| Portfolio data | EODHD (`eodhd`, 44179) | [eodhd.md](eodhd.md) |
 | Healthcare, Clinical LIS & Life Sciences | Epic on FHIR (`epic`, 44131) | [epic.md](epic.md) |
 | Healthcare, Clinical LIS & Life Sciences | Oracle Health Millennium (Cerner) FHIR R4 (`cerner`, 44132) | [cerner.md](cerner.md) |
 | Healthcare, Clinical LIS & Life Sciences | Google Cloud Healthcare API (`healthcare`, 44137) | [healthcare.md](healthcare.md) |

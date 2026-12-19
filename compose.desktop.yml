@@ -1,0 +1,46 @@
+name: emulators-desktop
+services:
+  emulators:
+    build: .
+    command: ["serve", "--profile", "desktop,portfolio", "--no-provider-ports", "--port", "80", "--https-port", "0"]
+    environment:
+      EMULATORS_PORT: "80"
+    ports:
+      - "127.0.0.1:${DESKTOP_HTTP_PORT:-44080}:80"
+  desktop:
+    build:
+      context: docker/rdp
+      target: desktop
+    init: true
+    shm_size: 512m
+    healthcheck:
+      # Check both listeners without creating a failed RDP login every ten seconds.
+      test:
+        - CMD
+        - python3
+        - -c
+        - |
+          with open('/proc/net/tcp') as sockets:
+              ports = {int(row[1].split(':')[1], 16) for row in map(str.split, sockets) if row[3] == '0A'}
+          raise SystemExit(not {3389, 3390} <= ports)
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    environment:
+      RDP_PASSWORD: ${RDP_PASSWORD:?Set a disposable password for the local deskuser account}
+      RDP_LATENCY_MS: ${RDP_LATENCY_MS:-40}
+      RDP_JITTER_MS: ${RDP_JITTER_MS:-10}
+      RDP_DISCONNECT_MS: ${RDP_DISCONNECT_MS:-0}
+    ports:
+      - "127.0.0.1:${RDP_PORT:-43389}:3389"
+    depends_on:
+      emulators:
+        condition: service_healthy
+  probe:
+    profiles: ["test"]
+    build:
+      context: docker/rdp
+      target: probe
+    environment:
+      RDP_PASSWORD: ${RDP_PASSWORD}
+    depends_on: [desktop]

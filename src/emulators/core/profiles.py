@@ -14,6 +14,20 @@ from collections.abc import Iterable
 PROFILES: dict[str, tuple[str, ...]] = {
     "workspace": ("microsoft", "google", "box", "dropbox"),
     "storage": ("filesystem", "sftp", "s3", "box", "dropbox"),
+    "desktop": ("drake", "cch", "lis", "bloomberg"),
+    "portfolio": (
+        "questrade",
+        "alpaca",
+        "alphavantage",
+        "bloomberg",
+        "yahoofinance",
+        "eodhd",
+        "nasdaq",
+        "macrodata",
+        "marketfiles",
+        "cryptomarkets",
+        "predictionmarkets",
+    ),
     "crm": ("salesforce", "hubspot", "zendesk"),
     "finance": (
         "stripe",

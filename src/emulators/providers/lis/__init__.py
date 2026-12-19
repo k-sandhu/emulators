@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from importlib.resources import files
 from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import Body, FastAPI, Request, Response
+from fastapi.responses import HTMLResponse
 
 from emulators.core.clock import isoformat_z
 from emulators.core.provider import Provider, ProviderContext
@@ -110,6 +112,10 @@ class ClinicalLIS(Provider):
     def build(self, app: FastAPI, ctx: ProviderContext) -> None:
         mount_oauth(app, ctx)
         mount_fhir(app, ctx)
+
+        @app.get("/ui", response_class=HTMLResponse, include_in_schema=False)
+        def terminal() -> HTMLResponse:
+            return HTMLResponse(files(__package__).joinpath("terminal.html").read_bytes())
 
         # -- Compendium / Test Catalog --------------------------------------------------
         @app.get("/v1/catalog/panels")

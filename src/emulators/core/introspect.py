@@ -60,6 +60,20 @@ CATEGORY_MAP: tuple[tuple[str, tuple[str, ...]], ...] = (
         ("github", "gitlab", "bitbucket", "linear", "pagerduty", "servicenow", "zendesk", "intercom"),
     ),
     ("CRM & Commerce", ("salesforce", "hubspot", "shopify")),
+    ("Tax Preparation", ("drake", "cch")),
+    (
+        "Market Data",
+        (
+            "bloomberg",
+            "yahoofinance",
+            "eodhd",
+            "nasdaq",
+            "macrodata",
+            "marketfiles",
+            "cryptomarkets",
+            "predictionmarkets",
+        ),
+    ),
     (
         "Finance & Payments",
         (

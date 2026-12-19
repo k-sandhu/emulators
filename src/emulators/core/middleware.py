@@ -40,11 +40,11 @@ REDACT_HEADERS = {"authorization", "cookie", "x-api-key"}
 
 
 def _journal_query(raw: bytes) -> str:
-    """Keep the request query for debugging without recording upload credentials."""
+    """Keep the request query for debugging without recording API credentials."""
     fields = raw.decode("latin-1").split("&")
     for index, parameter in enumerate(fields):
         name, separator, _ = parameter.partition("=")
-        if separator and unquote_plus(name).casefold() == "authtoken":
+        if separator and unquote_plus(name).casefold() in {"authtoken", "api_token", "apikey"}:
             fields[index] = f"{name}=<redacted>"
     return "&".join(fields)
 
@@ -168,6 +168,8 @@ class RequestJournal:
 
 
 def _redact(name: str, value: str) -> str:
+    if name.lower() in {"apca-api-key-id", "apca-api-secret-key"}:
+        return "<redacted>"
     if name.lower() in REDACT_HEADERS:
         scheme, _, rest = value.partition(" ")
         tail = rest[-4:] if rest else value[-4:]

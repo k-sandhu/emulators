@@ -49,6 +49,15 @@ def ui_routes(hub: EmulatorHub) -> list[Route]:
         content = ui_root.joinpath("index.html").read_text(encoding="utf-8")
         return HTMLResponse(content, headers={"Cache-Control": "no-cache"})
 
+    async def desktop(_request: Request) -> Response:
+        from emulators.core.profiles import PROFILES
+
+        enabled = [name for name in PROFILES["desktop"] if name in hub.providers]
+        page = ui_root.joinpath("desktop.html").read_text(encoding="utf-8")
+        return HTMLResponse(
+            page.replace("__PROVIDERS__", json.dumps(enabled)), headers={"Cache-Control": "no-cache"}
+        )
+
     async def asset(request: Request) -> Response:
         rel = request.path_params.get("asset_path", "")
         if not rel or ".." in rel.split("/") or rel.startswith("/"):
@@ -238,6 +247,7 @@ def ui_routes(hub: EmulatorHub) -> list[Route]:
         return JSONResponse(await introspect.run_playground_request(hub, name, payload))
 
     return [
+        Route("/_emulator/desktop", desktop),
         Route("/_emulator/ui", index_html),
         Route("/_emulator/ui/", index_html),
         Route("/_emulator/ui/assets/{asset_path:path}", asset),

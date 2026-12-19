@@ -7,7 +7,7 @@ import json
 import httpx
 import pytest
 
-from emulators.core.hub import EmulatorHub
+from emulators.core.hub import EmulatorHub, discover_providers
 from emulators.core.introspect import sniff_blob
 
 
@@ -60,11 +60,14 @@ async def test_ui_shell_and_static_assets(client: httpx.AsyncClient) -> None:
     assert missing.status_code == 404
 
 
-async def test_overview_world_and_cross_provider_search(client: httpx.AsyncClient) -> None:
+async def test_overview_world_and_cross_provider_search(
+    client: httpx.AsyncClient, ui_hub: EmulatorHub
+) -> None:
     ov = (await client.get("/_emulator/ui/api/overview")).json()
     assert ov["totals"]["providers"] == 11
-    assert ov["totals"]["discovered_providers"] == 58
-    assert len(ov["totals"]["unloaded_providers"]) == 47
+    discovered = set(discover_providers())
+    assert ov["totals"]["discovered_providers"] == len(discovered)
+    assert set(ov["totals"]["unloaded_providers"]) == discovered - set(ui_hub.providers)
     assert "ecosystem" in ov
     assert "halcyon" in ov["ecosystem"]["installed_data_plugins"]
     assert ov["totals"]["records"] > 0
