@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import time
 from typing import Any
 
@@ -164,6 +165,9 @@ async def test_auth_headers_bearer_and_rbac(make_client: Any) -> None:
 async def test_env_setting_override(monkeypatch: Any) -> None:
     monkeypatch.setenv("EMULATORS_CIN7_ACCOUNT_ID", "custom-acct-99")
     monkeypatch.setenv("EMULATORS_CIN7_APP_KEY", "custom_key_secret")
+    # Collect unreachable hubs from earlier tests before measuring this one.
+    # Leave GC enabled throughout construction and keep the full startup budget.
+    gc.collect()
     t0 = time.perf_counter()
     hub = EmulatorHub(providers=["cin7"], anchor="2026-10-16", webhook_mode="sync")
     elapsed = time.perf_counter() - t0
