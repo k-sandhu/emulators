@@ -18,6 +18,14 @@ API = HOST + "/v1"
 OPTION_QUOTES = API + "/markets/quotes/options"
 
 
+async def test_large_symbol_and_offset_return_questrade_error(make_client: Any) -> None:
+    async with make_client("questrade") as c:
+        auth = bearer(await mint(c, HOST, user="p001", scopes=["read_md"]))
+        for prefix in ("/symbols?ids=", "/markets/quotes/", "/symbols/search?prefix=HAG&offset="):
+            response = await c.get(API + prefix + "9" * 4500, headers=auth)
+            assert response.status_code == 400 and response.json()["code"] == 1002
+
+
 def _is_int(value: Any) -> bool:
     return type(value) is int
 

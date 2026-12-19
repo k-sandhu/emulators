@@ -293,7 +293,8 @@ class EmulatorMiddleware:
                 headers = {k.decode("latin-1"): v.decode("latin-1") for k, v in scope.get("headers", [])}
                 # A grant may be form-encoded, JSON or truncated at the capture
                 # limit. Do not attempt to parse secrets from a partial payload.
-                grant = path.rstrip("/").endswith(("/oauth/token", "/oauth2/token", "/oauth2/revoke"))
+                grant_path = re.sub(r"/+", "/", path).rstrip("/").casefold()
+                grant = grant_path.endswith(("/oauth/token", "/oauth2/token", "/oauth2/revoke"))
                 self.journal.append(
                     {
                         "provider": self.provider,

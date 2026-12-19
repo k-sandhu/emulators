@@ -269,9 +269,9 @@ def _parse_kv_and_args(tokens: list[str]) -> tuple[list[str], dict[str, str]]:
             key, val = tok.split("=", 1)
             k = key.strip().lower()
             if k in ("notes", "comments"):
-                rest = [val, *tokens[idx + 1 :]]
-                opts[k] = " ".join(p for p in rest if p != "").strip()
-                break
+                while idx + 1 < len(tokens) and "=" not in tokens[idx + 1]:
+                    idx += 1
+                    val += " " + tokens[idx]
             opts[k] = val.strip()
         else:
             positional.append(tok)
@@ -551,7 +551,7 @@ class PanelSession:
             return self._render()
         action = _FKEY_ACTIONS[self._mode].get(key)
         if action and self._api_key:
-            if action not in ("switch_mode", "help"):
+            if action not in ("switch_mode", "help", "page_up", "page_down"):
                 self._pending = None
                 if self._prev_screen == "confirm":
                     self._prev_screen = "worklist"
