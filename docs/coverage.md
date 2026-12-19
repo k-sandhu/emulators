@@ -3,9 +3,9 @@
 Complete catalog of every emulated enterprise API, protocol server, and native Model Context Protocol
 (MCP `2025-03-26`) server included in this repository.
 
-- **Emulated systems:** 55 providers (all seeded deterministically from one shared synthetic organization)
-- **Native MCP servers:** 55 servers exposing **782 tools** over Streamable HTTP, SSE (`https://mcp.<provider>.emulators.local/mcp`), and stdio
-- **Official MCP parity:** 23 `official-matched` / `official-local-mirror`, 32 `custom-full`
+- **Emulated systems:** 65 providers (all seeded deterministically from one shared synthetic organization)
+- **Native MCP servers:** 65 servers exposing **857 tools** over Streamable HTTP, SSE (`https://mcp.<provider>.emulators.local/mcp`), and stdio
+- **Official MCP parity:** 23 `official-matched` / `official-local-mirror`, 42 `custom-full`
 - **Pinned upstream Node MCP sidecars:** `notion`, `xero`, `twilio` (see [docs/providers/mcp.md](providers/mcp.md))
 
 Run `uv run emulators list` or `uv run emulators mcp --list` to inspect the live catalog from the CLI,
@@ -18,6 +18,8 @@ you need.
 |---|---|
 | `workspace` | `microsoft`, `google`, `box`, `dropbox` |
 | `storage` | `filesystem`, `sftp`, `s3`, `box`, `dropbox` |
+| `desktop` | `drake`, `cch`, `lis`, `bloomberg` |
+| `portfolio` | `questrade`, `alpaca`, `alphavantage`, `bloomberg`, `yahoofinance`, `eodhd`, `nasdaq`, `macrodata`, `marketfiles`, `cryptomarkets`, `predictionmarkets` |
 | `crm` | `salesforce`, `hubspot`, `zendesk` |
 | `finance` | `stripe`, `quickbooks`, `xero`, `square`, `plaid`, `wise`, `moderntreasury`, `alpaca`, `alphavantage`, `questrade`, `root` |
 | `messaging` | `slack`, `twilio`, `meta`, `zoom`, `webex` |
@@ -97,8 +99,27 @@ Card processing, accounting ledgers, open banking, brokerage/trading, FX transfe
 | `wise` — Wise Platform | 44143 | `api.wise.com`, `api.wise-sandbox.com`, `api.transferwise.com` (+1) | `mcp.wise.emulators.local` | `custom-full` (9) | [wise.md](providers/wise.md) |
 | `moderntreasury` — Modern Treasury | 44146 | `app.moderntreasury.com` | `mcp.moderntreasury.emulators.local` | `custom-full` (9) | [moderntreasury.md](providers/moderntreasury.md) |
 | `alpaca` — Alpaca Paper Trading and Market Data | 44141 | `paper-api.alpaca.markets`, `data.alpaca.markets`, `app.alpaca.markets` (+1) | `mcp.alpaca.emulators.local` | `official-matched` (11) | [alpaca.md](providers/alpaca.md) |
-| `questrade` — Questrade | 44145 | `login.questrade.com`, `practicelogin.questrade.com`, `api01.iq.questrade.com` (+3) | `mcp.questrade.emulators.local` | `custom-full` (8) | [questrade.md](providers/questrade.md) |
+| `questrade` — Questrade | 44145 | `login.questrade.com`, `practicelogin.questrade.com`, `api01.iq.questrade.com` (+3) | `mcp.questrade.emulators.local` | `custom-full` (10) | [questrade.md](providers/questrade.md) |
 | `alphavantage` — Alpha Vantage | 44144 | `www.alphavantage.co`, `alphavantage.co` | `mcp.alphavantage.emulators.local` | `official-matched` (11) | [alphavantage.md](providers/alphavantage.md) |
+
+### Desktop workflows and portfolio data
+
+Use the [desktop launcher and RDP guide](howto/desktop.md) for the tax workstations,
+market terminal and 5250/3270 screens backed by the existing LIS. See the
+[portfolio collector map](howto/portfolio.md) for the HTTP request sequence.
+
+| Provider | Port | Hosts | Remote MCP Host | MCP Parity (Tools) | Reference |
+|---|---:|---|---|---|---|
+| `drake` — Drake Tax (Individual 1040) | 44170 | `drake.emulators.local` | `mcp.drake.emulators.local` | `custom-full` (11) | [drake.md](providers/drake.md) |
+| `cch` — CCH Axcess Tax | 44171 | `cch.emulators.local` | `mcp.cch.emulators.local` | `custom-full` (12) | [cch.md](providers/cch.md) |
+| `bloomberg` — Bloomberg Terminal | 44172 | `bloomberg.emulators.local` | `mcp.bloomberg.emulators.local` | `custom-full` (10) | [bloomberg.md](providers/bloomberg.md) |
+| `yahoofinance` — Yahoo Finance | 44173 | `query1.finance.yahoo.com`, `query2.finance.yahoo.com` | `mcp.yahoofinance.emulators.local` | `custom-full` (5) | [yahoofinance.md](providers/yahoofinance.md) |
+| `nasdaq` — Nasdaq | 44174 | `api.nasdaq.com`, `www.nasdaqtrader.com` | `mcp.nasdaq.emulators.local` | `custom-full` (7) | [nasdaq.md](providers/nasdaq.md) |
+| `macrodata` — Macro Data (Bank of Canada & FRED) | 44175 | `www.bankofcanada.ca`, `fred.stlouisfed.org` | `mcp.macrodata.emulators.local` | `custom-full` (5) | [macrodata.md](providers/macrodata.md) |
+| `marketfiles` — Market Reference Files | 44176 | `www.cboe.com`, `cdn.finra.org`, `www.ishares.com`, `apewisdom.io` | `mcp.marketfiles.emulators.local` | `custom-full` (5) | [marketfiles.md](providers/marketfiles.md) |
+| `cryptomarkets` — Crypto Markets (Binance Spot & Deribit Options) | 44177 | `api.binance.com`, `data-api.binance.vision`, `www.deribit.com` | `mcp.cryptomarkets.emulators.local` | `custom-full` (7) | [cryptomarkets.md](providers/cryptomarkets.md) |
+| `predictionmarkets` — Prediction Markets | 44178 | `gamma-api.polymarket.com`, `external-api.kalshi.com` | `mcp.predictionmarkets.emulators.local` | `custom-full` (5) | [predictionmarkets.md](providers/predictionmarkets.md) |
+| `eodhd` — EODHD | 44179 | `eodhd.com` | `mcp.eodhd.emulators.local` | `custom-full` (6) | [eodhd.md](providers/eodhd.md) |
 
 ### Healthcare, Clinical LIS & Life Sciences
 

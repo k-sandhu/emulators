@@ -15,6 +15,7 @@ Routing (see :meth:`EmulatorHub.gateway`):
 from __future__ import annotations
 
 import importlib
+import json
 import os
 import pkgutil
 import threading
@@ -285,6 +286,15 @@ class EmulatorHub:
         async def health(request: Request) -> JSONResponse:
             return JSONResponse({"status": "ok", "providers": list(hub.providers)})
 
+        async def desktop(request: Request) -> HTMLResponse:
+            from importlib.resources import files
+
+            enabled = [name for name in PROFILES["desktop"] if name in self.providers]
+            page = files("emulators.core").joinpath("ui", "desktop.html").read_text(encoding="utf-8")
+            return HTMLResponse(
+                page.replace("__PROVIDERS__", json.dumps(enabled)), headers={"Cache-Control": "no-cache"}
+            )
+
         async def console(request: Request) -> HTMLResponse:
             from importlib.resources import files
 
@@ -358,6 +368,7 @@ class EmulatorHub:
             Route("/_emulator/reset", reset_all, methods=["POST"]),
             Route("/_emulator/clock", clock, methods=["GET", "POST"]),
             Route("/_emulator/ui", console),
+            Route("/_emulator/desktop", desktop),
             Route("/_emulator/mcp", mcp_catalog),
             Route("/_emulator/profiles", profiles_view),
             Route("/_emulator/data-packs", data_packs_view),

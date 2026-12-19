@@ -1,0 +1,2185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drake Tax — Individual 1040 Desktop Emulator</title>
+<style>
+  :root {
+    --navy-dark: #102a52;
+    --navy: #1b3f75;
+    --navy-light: #2b579a;
+    --chrome-bg: #e5e9f0;
+    --chrome-border: #aeb8c6;
+    --panel-bg: #f3f5f8;
+    --surface: #ffffff;
+    --surface-alt: #f8fafc;
+    --text: #16202e;
+    --muted: #506075;
+    --focus-bg: #fffbeb;
+    --focus-ring: #d97706;
+    --err-bg: #fef2f2;
+    --err-fg: #991b1b;
+    --err-border: #fca5a5;
+    --warn-bg: #fffbeb;
+    --warn-fg: #92400e;
+    --warn-border: #fcd34d;
+    --ok-bg: #ecfdf5;
+    --ok-fg: #065f46;
+    --ok-border: #6ee7b7;
+    --info-bg: #eff6ff;
+    --info-fg: #1e40af;
+    --info-border: #93c5fd;
+    --font-ui: "Segoe UI", Tahoma, Geneva, Verdana, system-ui, sans-serif;
+    --font-mono: Consolas, "Cascadia Mono", "Courier New", monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+    font-family: var(--font-ui);
+    font-size: 12px;
+    line-height: 1.35;
+    color: var(--text);
+    background: var(--chrome-bg);
+  }
+
+  button, input, select, textarea {
+    font-family: inherit;
+    font-size: 12px;
+    color: var(--text);
+  }
+
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  /* Classic Drake Windows Title Bar */
+  .titlebar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: linear-gradient(180deg, var(--navy-light), var(--navy-dark));
+    color: #ffffff;
+    padding: 5px 10px;
+    border-bottom: 1px solid #0b1d38;
+    flex-shrink: 0;
+  }
+
+  .titlebar-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .app-badge {
+    background: #f59e0b;
+    color: #111827;
+    font-weight: 700;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 2px 6px;
+    border-radius: 2px;
+    letter-spacing: 0.5px;
+  }
+
+  .app-title {
+    font-weight: 700;
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .titlebar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .preparer-label {
+    font-size: 11px;
+    color: #dbeafe;
+  }
+
+  .preparer-select {
+    background: #ffffff;
+    color: var(--text);
+    border: 1px solid #0f2547;
+    border-radius: 2px;
+    padding: 2px 6px;
+    max-width: 240px;
+    height: 24px;
+  }
+
+  .role-pill {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    padding: 2px 6px;
+    border-radius: 2px;
+    background: #1e3a8a;
+    border: 1px solid #60a5fa;
+    color: #eff6ff;
+  }
+
+  .role-pill.role-unauthorized {
+    background: #7f1d1d;
+    border-color: #fca5a5;
+    color: #fee2e2;
+  }
+
+  /* Dense Desktop Toolbar */
+  .toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    background: linear-gradient(180deg, #f3f6fa, #dde3ec);
+    border-bottom: 1px solid var(--chrome-border);
+    padding: 4px 8px;
+    flex-shrink: 0;
+  }
+
+  .tb-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    height: 25px;
+    background: linear-gradient(180deg, #ffffff, #e8edf4);
+    border: 1px solid #9aa6b8;
+    border-radius: 2px;
+    cursor: pointer;
+    font-weight: 600;
+    color: #16202e;
+    white-space: nowrap;
+  }
+
+  .tb-btn:hover:not(:disabled) {
+    background: linear-gradient(180deg, #ffffff, #d9e6f7);
+    border-color: var(--navy-light);
+  }
+
+  .tb-btn:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+
+  .tb-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .tb-btn.primary {
+    background: linear-gradient(180deg, #2b6cb0, #1e4e8c);
+    border-color: #163767;
+    color: #ffffff;
+  }
+
+  .tb-btn.primary:hover:not(:disabled) {
+    background: linear-gradient(180deg, #3182ce, #235aa0);
+  }
+
+  .tb-btn.success {
+    background: linear-gradient(180deg, #059669, #047857);
+    border-color: #065f46;
+    color: #ffffff;
+  }
+
+  .tb-btn.danger {
+    background: linear-gradient(180deg, #fff5f5, #fed7d7);
+    border-color: #e53e3e;
+    color: #9b2c2c;
+  }
+
+  .tb-sep {
+    width: 1px;
+    height: 18px;
+    background: #b5c0cf;
+    margin: 0 3px;
+  }
+
+  .kbd-hint {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    opacity: 0.78;
+    font-weight: 400;
+  }
+
+  .disclaimer-strip {
+    background: #fef3c7;
+    border-bottom: 1px solid #d97706;
+    color: #78350f;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+
+  /* 3-Column Dense Workspace */
+  .workspace {
+    display: grid;
+    grid-template-columns: 270px minmax(420px, 1fr) 265px;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .left-pane {
+    background: var(--panel-bg);
+    border-right: 1px solid var(--chrome-border);
+  }
+
+  .center-pane {
+    background: #eef1f5;
+  }
+
+  .right-pane {
+    background: var(--panel-bg);
+    border-left: 1px solid var(--chrome-border);
+  }
+
+  .pane-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 8px;
+    background: linear-gradient(180deg, #dde4ee, #cfd8e6);
+    border-bottom: 1px solid var(--chrome-border);
+    font-weight: 700;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: #1d3251;
+    flex-shrink: 0;
+  }
+
+  .selector-controls {
+    display: flex;
+    gap: 4px;
+    padding: 5px 6px;
+    background: #e9edf3;
+    border-bottom: 1px solid #cfd6e0;
+    flex-shrink: 0;
+  }
+
+  .selector-controls input,
+  .selector-controls select {
+    height: 23px;
+    border: 1px solid #9aa6b8;
+    border-radius: 2px;
+    padding: 1px 5px;
+    background: #ffffff;
+  }
+
+  .selector-controls input { flex: 1; min-width: 0; }
+
+  .return-list {
+    flex: 1;
+    overflow-y: auto;
+    min-height: 120px;
+    background: #ffffff;
+    border-bottom: 2px solid var(--chrome-border);
+  }
+
+  .return-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 2px 6px;
+    width: 100%;
+    text-align: left;
+    padding: 5px 7px;
+    border: 0;
+    border-bottom: 1px solid #e5e9f0;
+    background: #ffffff;
+    cursor: pointer;
+  }
+
+  .return-row:hover { background: #edf4ff; }
+
+  .return-row.active {
+    background: #dbeafe;
+    border-left: 3px solid var(--navy);
+    padding-left: 4px;
+  }
+
+  .return-row-id {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 11px;
+    color: var(--navy-dark);
+  }
+
+  .return-row-name {
+    font-weight: 600;
+    font-size: 12px;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .return-row-meta {
+    font-size: 10px;
+    color: var(--muted);
+    font-family: var(--font-mono);
+  }
+
+  /* Screen Jump & Tree */
+  .screen-jump-box {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px;
+    background: #e2e8f2;
+    border-bottom: 1px solid #b8c2d0;
+    flex-shrink: 0;
+  }
+
+  .screen-jump-box label {
+    font-weight: 700;
+    font-size: 11px;
+    white-space: nowrap;
+    color: var(--navy-dark);
+  }
+
+  .screen-jump-box input {
+    width: 72px;
+    height: 23px;
+    border: 1px solid var(--navy);
+    border-radius: 2px;
+    padding: 1px 6px;
+    font-family: var(--font-mono);
+    font-weight: 700;
+    text-transform: uppercase;
+    background: #ffffff;
+  }
+
+  .screen-jump-box input:focus {
+    background: var(--focus-bg);
+    outline: 2px solid var(--focus-ring);
+  }
+
+  .screen-menu {
+    overflow-y: auto;
+    max-height: 46%;
+    padding: 4px;
+    background: var(--panel-bg);
+    flex-shrink: 0;
+  }
+
+  .screen-cat {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding: 4px 4px 2px;
+    letter-spacing: 0.4px;
+  }
+
+  .screen-btn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    text-align: left;
+    padding: 4px 6px;
+    margin-bottom: 2px;
+    background: #ffffff;
+    border: 1px solid #cfd6e0;
+    border-radius: 2px;
+    cursor: pointer;
+  }
+
+  .screen-btn:hover { background: #edf4ff; border-color: var(--navy-light); }
+
+  .screen-btn.active {
+    background: var(--navy);
+    color: #ffffff;
+    border-color: var(--navy-dark);
+  }
+
+  .screen-code-tag {
+    display: inline-block;
+    min-width: 28px;
+    text-align: center;
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 11px;
+    padding: 1px 4px;
+    border-radius: 2px;
+    background: #e2e8f0;
+    color: var(--navy-dark);
+  }
+
+  .screen-btn.active .screen-code-tag {
+    background: #f59e0b;
+    color: #111827;
+  }
+
+  /* Center Active Return Header & Form Area */
+  .return-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 10px;
+    background: #ffffff;
+    border-bottom: 1px solid var(--chrome-border);
+    flex-shrink: 0;
+  }
+
+  .return-banner-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .return-banner-id {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 13px;
+    color: var(--navy-dark);
+  }
+
+  .return-banner-name {
+    font-weight: 700;
+    font-size: 13px;
+  }
+
+  .badge {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 2px;
+    border: 1px solid transparent;
+    text-transform: uppercase;
+    font-family: var(--font-mono);
+  }
+
+  .badge-in_progress { background: #fef3c7; color: #92400e; border-color: #f59e0b; }
+  .badge-calculated { background: #dbeafe; color: #1e40af; border-color: #60a5fa; }
+  .badge-review_ready { background: #d1fae5; color: #065f46; border-color: #10b981; }
+  .badge-dirty { background: #fee2e2; color: #991b1b; border-color: #f87171; }
+  .badge-clean { background: #ecfdf5; color: #065f46; border-color: #6ee7b7; }
+  .badge-err { background: var(--err-bg); color: var(--err-fg); border-color: var(--err-border); }
+  .badge-warn { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-border); }
+  .badge-info { background: var(--info-bg); color: var(--info-fg); border-color: var(--info-border); }
+
+  .screen-viewport {
+    flex: 1;
+    overflow-y: auto;
+    padding: 10px;
+  }
+
+  .screen-card {
+    background: #ffffff;
+    border: 1px solid var(--chrome-border);
+    border-radius: 2px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+  }
+
+  .screen-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 6px;
+    margin-bottom: 8px;
+    border-bottom: 2px solid var(--navy);
+  }
+
+  .screen-card-head h2 {
+    margin: 0;
+    font-size: 13px;
+    color: var(--navy-dark);
+  }
+
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+  }
+
+  .form-grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px 10px;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .field.span-2 { grid-column: span 2; }
+  .field.span-3 { grid-column: span 3; }
+
+  .field label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #334155;
+  }
+
+  .field input,
+  .field select,
+  .field textarea {
+    border: 1px solid #9aa6b8;
+    border-radius: 2px;
+    padding: 3px 6px;
+    background: #ffffff;
+    min-height: 24px;
+  }
+
+  .field input.num {
+    font-family: var(--font-mono);
+    text-align: right;
+  }
+
+  .field input.mono {
+    font-family: var(--font-mono);
+  }
+
+  .field input:focus,
+  .field select:focus,
+  .field textarea:focus {
+    background: var(--focus-bg);
+    border-color: var(--focus-ring);
+    outline: 1px solid var(--focus-ring);
+  }
+
+  .field input:disabled,
+  .field select:disabled,
+  .field textarea:disabled {
+    background: #f1f5f9;
+    color: #475569;
+  }
+
+  .section-title {
+    margin: 10px 0 6px;
+    padding: 3px 6px;
+    background: #e8eef7;
+    border-left: 3px solid var(--navy);
+    font-weight: 700;
+    font-size: 11px;
+    color: var(--navy-dark);
+    text-transform: uppercase;
+  }
+
+  .actions-bar {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid #dde3ec;
+  }
+
+  /* W-2 Tabs */
+  .w2-tabs {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid #cfd6e0;
+  }
+
+  .w2-tab {
+    padding: 3px 8px;
+    border: 1px solid #9aa6b8;
+    background: #f1f5f9;
+    border-radius: 2px;
+    cursor: pointer;
+    font-weight: 600;
+  }
+
+  .w2-tab.active {
+    background: var(--navy);
+    color: #ffffff;
+    border-color: var(--navy-dark);
+  }
+
+  /* Dense Tables */
+  table.dense-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+
+  table.dense-table th,
+  table.dense-table td {
+    border: 1px solid #cbd5e1;
+    padding: 4px 6px;
+    text-align: left;
+  }
+
+  table.dense-table th {
+    background: #e6ecf5;
+    color: var(--navy-dark);
+    font-weight: 700;
+    font-size: 11px;
+  }
+
+  table.dense-table td.num,
+  table.dense-table th.num {
+    text-align: right;
+    font-family: var(--font-mono);
+  }
+
+  table.dense-table tr.total-row td {
+    background: #f1f5f9;
+    font-weight: 700;
+  }
+
+  table.dense-table tr.outcome-refund td {
+    background: var(--ok-bg);
+    color: var(--ok-fg);
+    font-weight: 700;
+  }
+
+  table.dense-table tr.outcome-owed td {
+    background: var(--err-bg);
+    color: var(--err-fg);
+    font-weight: 700;
+  }
+
+  /* Right Summary Dock */
+  .dock-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .dock-card {
+    background: #ffffff;
+    border: 1px solid var(--chrome-border);
+    border-radius: 2px;
+    padding: 6px 8px;
+  }
+
+  .dock-card h3 {
+    margin: 0 0 6px;
+    font-size: 11px;
+    text-transform: uppercase;
+    color: var(--navy-dark);
+    border-bottom: 1px solid #dde3ec;
+    padding-bottom: 3px;
+  }
+
+  .kv-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 2px 0;
+    border-bottom: 1px dotted #e2e8f0;
+  }
+
+  .kv-row:last-child { border-bottom: 0; }
+  .kv-val { font-family: var(--font-mono); font-weight: 700; }
+  .kv-val.refund { color: var(--ok-fg); }
+  .kv-val.owed { color: var(--err-fg); }
+
+  .diag-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 6px;
+    margin-bottom: 4px;
+    border-radius: 2px;
+    border: 1px solid #cbd5e1;
+    cursor: pointer;
+    width: 100%;
+    text-align: left;
+    background: #ffffff;
+  }
+
+  .diag-item.sev-error { background: var(--err-bg); border-color: var(--err-border); color: var(--err-fg); }
+  .diag-item.sev-warning { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-fg); }
+  .diag-item.sev-info { background: var(--info-bg); border-color: var(--info-border); color: var(--info-fg); }
+
+  .audit-entry {
+    padding: 3px 0;
+    border-bottom: 1px dotted #e2e8f0;
+    font-size: 11px;
+  }
+
+  .audit-entry:last-child { border-bottom: 0; }
+  .audit-meta { font-family: var(--font-mono); font-size: 10px; color: var(--muted); }
+
+  .notice-box {
+    padding: 8px 10px;
+    border-radius: 2px;
+    border: 1px solid var(--info-border);
+    background: var(--info-bg);
+    color: var(--info-fg);
+    margin-bottom: 8px;
+  }
+
+  .notice-box.error {
+    border-color: var(--err-border);
+    background: var(--err-bg);
+    color: var(--err-fg);
+  }
+
+  .notice-box.success {
+    border-color: var(--ok-border);
+    background: var(--ok-bg);
+    color: var(--ok-fg);
+  }
+
+  .checklist-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 8px;
+    border: 1px solid #d5dce6;
+    margin-bottom: 4px;
+    background: #f8fafc;
+  }
+
+  /* Status Bar */
+  .statusbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: #d8e0eb;
+    border-top: 1px solid var(--chrome-border);
+    padding: 3px 10px;
+    font-size: 11px;
+    color: #1f2e42;
+    flex-shrink: 0;
+  }
+
+  .status-msg { font-weight: 600; }
+  .status-msg.err { color: var(--err-fg); }
+  .status-msg.ok { color: var(--ok-fg); }
+
+  /* Modal Dialog */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.45);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+  }
+
+  .modal-backdrop.open { display: flex; }
+
+  .modal-box {
+    width: 440px;
+    max-width: 94vw;
+    background: #ffffff;
+    border: 2px solid var(--navy-dark);
+    border-radius: 2px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  }
+
+  .modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px;
+    background: var(--navy);
+    color: #ffffff;
+    font-weight: 700;
+  }
+
+  .modal-body { padding: 10px 12px; }
+
+  @media (max-width: 1024px) {
+    .workspace {
+      grid-template-columns: 230px 1fr;
+    }
+    .right-pane { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <header class="titlebar">
+    <div class="titlebar-left">
+      <span class="app-badge" id="year-badge">DT</span>
+      <span class="app-title" id="app-title">Drake Tax — Individual 1040 Desktop Emulator</span>
+    </div>
+    <div class="titlebar-right">
+      <label class="preparer-label" for="preparer-select">Preparer:</label>
+      <select class="preparer-select" id="preparer-select" aria-label="Switch active preparer"></select>
+      <span class="role-pill" id="role-pill">connecting</span>
+    </div>
+  </header>
+
+  <nav class="toolbar" aria-label="Primary actions">
+    <button type="button" class="tb-btn" id="btn-refresh">Refresh List <span class="kbd-hint">(Alt+R)</span></button>
+    <button type="button" class="tb-btn" id="btn-new-return">New 1040 <span class="kbd-hint">(Alt+N)</span></button>
+    <span class="tb-sep"></span>
+    <button type="button" class="tb-btn primary" id="btn-save-screen" disabled>Save Screen <span class="kbd-hint">(Ctrl+S)</span></button>
+    <button type="button" class="tb-btn primary" id="btn-calc" disabled>Calculate / View <span class="kbd-hint">(Ctrl+V)</span></button>
+    <button type="button" class="tb-btn" id="btn-diag" disabled>Diagnostics <span class="kbd-hint">(F6)</span></button>
+    <span class="tb-sep"></span>
+    <button type="button" class="tb-btn success" id="btn-review-ready" disabled>Mark Review Ready</button>
+    <button type="button" class="tb-btn" id="btn-reopen" disabled>Reopen Return</button>
+    <span class="tb-sep"></span>
+    <button type="button" class="tb-btn danger" id="btn-reset">Reset Seed</button>
+  </nav>
+
+  <div class="disclaimer-strip" role="note">
+    <span>SIMULATED INDIVIDUAL 1040 WORKSPACE — LOCAL TESTING ONLY. NO ACTUAL IRS E-FILING OR TAX ADVICE.</span>
+    <span id="org-label"></span>
+  </div>
+
+  <main class="workspace">
+    <!-- Left Pane: Return Selector + Screen Tree -->
+    <aside class="pane left-pane" aria-label="Return selector and screen menu">
+      <div class="pane-header">
+        <span>Return Selector (1040)</span>
+        <span id="return-count">0</span>
+      </div>
+      <div class="selector-controls">
+        <input type="search" id="return-filter" placeholder="Filter name, ID, SSN4..." aria-label="Filter returns">
+        <select id="status-filter" aria-label="Filter by status">
+          <option value="">All</option>
+          <option value="in_progress">In Prog</option>
+          <option value="calculated">Calc</option>
+          <option value="review_ready">Ready</option>
+        </select>
+      </div>
+      <div class="return-list" id="return-list" role="listbox" aria-label="Tax returns"></div>
+
+      <div class="pane-header">
+        <span>Data Entry Screens</span>
+        <span class="kbd-hint">Alt+G</span>
+      </div>
+      <form class="screen-jump-box" id="screen-jump-form">
+        <label for="screen-jump-input">Screen:</label>
+        <input type="text" id="screen-jump-input" placeholder="1, W2, 90" autocomplete="off" aria-label="Enter screen code">
+        <button type="submit" class="tb-btn">Go</button>
+      </form>
+      <div class="screen-menu" id="screen-menu" role="navigation" aria-label="Numbered screen codes"></div>
+    </aside>
+
+    <!-- Center Pane: Active Return + Screen Data Entry -->
+    <section class="pane center-pane" aria-label="Active return workspace">
+      <div class="return-banner" id="return-banner">
+        <div class="return-banner-title">
+          <span class="return-banner-id" id="banner-id">No Return Open</span>
+          <span class="return-banner-name" id="banner-name"></span>
+          <span class="badge" id="banner-status" style="display:none"></span>
+          <span class="badge" id="banner-dirty" style="display:none"></span>
+        </div>
+        <div class="return-row-meta" id="banner-meta"></div>
+      </div>
+      <div class="screen-viewport" id="screen-viewport"></div>
+    </section>
+
+    <!-- Right Pane: Live Totals, Diagnostics, Audit -->
+    <aside class="pane right-pane" aria-label="Summary and diagnostics">
+      <div class="pane-header">
+        <span>Return Summary</span>
+        <span id="summary-year"></span>
+      </div>
+      <div class="dock-body">
+        <div class="dock-card">
+          <h3>Simulated 1040 Totals</h3>
+          <div id="dock-totals"></div>
+        </div>
+        <div class="dock-card">
+          <h3>Diagnostics &amp; EF Messages</h3>
+          <div id="dock-diagnostics"></div>
+        </div>
+        <div class="dock-card">
+          <h3>Return Audit Trail</h3>
+          <div id="dock-audit"></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="statusbar">
+    <span class="status-msg" id="status-msg">Initializing Drake Tax desktop session...</span>
+    <span class="kbd-hint">Shortcuts: Alt+G Screen | Ctrl+S Save | Ctrl+V Calculate | F6 Diagnostics | Alt+N New | Esc Close Modal</span>
+  </footer>
+</div>
+
+<!-- New Return Modal -->
+<div class="modal-backdrop" id="new-return-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div class="modal-box">
+    <div class="modal-head">
+      <span id="modal-title">Create New Individual 1040 Return</span>
+      <button type="button" class="tb-btn" id="btn-close-modal" aria-label="Close dialog">X</button>
+    </div>
+    <form class="modal-body" id="new-return-form">
+      <div class="form-grid">
+        <div class="field">
+          <label for="nr-first">First Name *</label>
+          <input id="nr-first" type="text" required>
+        </div>
+        <div class="field">
+          <label for="nr-last">Last Name *</label>
+          <input id="nr-last" type="text" required>
+        </div>
+        <div class="field">
+          <label for="nr-ssn">Synthetic SSN (900-XX-XXXX)</label>
+          <input id="nr-ssn" class="mono" type="text" placeholder="Auto-generated if blank">
+        </div>
+        <div class="field">
+          <label for="nr-dob">Date of Birth (YYYY-MM-DD)</label>
+          <input id="nr-dob" class="mono" type="text" placeholder="1985-06-15">
+        </div>
+        <div class="field">
+          <label for="nr-fs">Filing Status</label>
+          <select id="nr-fs">
+            <option value="single">1 - Single</option>
+            <option value="mfj">2 - Married Filing Jointly</option>
+            <option value="mfs">3 - Married Filing Separately</option>
+            <option value="hoh">4 - Head of Household</option>
+            <option value="qss">5 - Qualifying Surviving Spouse</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="nr-state">State (2-letter)</label>
+          <input id="nr-state" class="mono" type="text" maxlength="2" value="IL">
+        </div>
+        <div class="field span-2">
+          <label for="nr-street">Street Address</label>
+          <input id="nr-street" type="text" placeholder="123 Main Street">
+        </div>
+        <div class="field">
+          <label for="nr-city">City</label>
+          <input id="nr-city" type="text" placeholder="Chicago">
+        </div>
+        <div class="field">
+          <label for="nr-zip">ZIP Code</label>
+          <input id="nr-zip" class="mono" type="text" placeholder="60606">
+        </div>
+      </div>
+      <div class="actions-bar">
+        <button type="button" class="tb-btn" id="btn-cancel-modal">Cancel</button>
+        <button type="submit" class="tb-btn primary">Create Return</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script id="drake-bootstrap" type="application/json">__DRAKE_BOOTSTRAP_JSON__</script>
+<script>
+(() => {
+  "use strict";
+
+  // Bearer token lives strictly in JS closure memory — never persisted to Web Storage or cookies.
+  let authToken = null;
+
+  const bootstrapEl = document.getElementById("drake-bootstrap");
+  const BOOTSTRAP = bootstrapEl ? JSON.parse(bootstrapEl.textContent || "{}") : {};
+
+  const state = {
+    actor: null,
+    taxYear: BOOTSTRAP.taxYear || 2025,
+    organization: "",
+    screenCatalog: [],
+    preparers: [],
+    returns: [],
+    activeReturn: null,
+    activeScreen: "1",
+    activeW2Index: 0,
+    draft: null,
+    accessDeniedMessage: null,
+  };
+
+  const els = {
+    yearBadge: document.getElementById("year-badge"),
+    appTitle: document.getElementById("app-title"),
+    preparerSelect: document.getElementById("preparer-select"),
+    rolePill: document.getElementById("role-pill"),
+    orgLabel: document.getElementById("org-label"),
+    returnCount: document.getElementById("return-count"),
+    returnFilter: document.getElementById("return-filter"),
+    statusFilter: document.getElementById("status-filter"),
+    returnList: document.getElementById("return-list"),
+    screenJumpForm: document.getElementById("screen-jump-form"),
+    screenJumpInput: document.getElementById("screen-jump-input"),
+    screenMenu: document.getElementById("screen-menu"),
+    bannerId: document.getElementById("banner-id"),
+    bannerName: document.getElementById("banner-name"),
+    bannerStatus: document.getElementById("banner-status"),
+    bannerDirty: document.getElementById("banner-dirty"),
+    bannerMeta: document.getElementById("banner-meta"),
+    screenViewport: document.getElementById("screen-viewport"),
+    summaryYear: document.getElementById("summary-year"),
+    dockTotals: document.getElementById("dock-totals"),
+    dockDiagnostics: document.getElementById("dock-diagnostics"),
+    dockAudit: document.getElementById("dock-audit"),
+    statusMsg: document.getElementById("status-msg"),
+    btnRefresh: document.getElementById("btn-refresh"),
+    btnNewReturn: document.getElementById("btn-new-return"),
+    btnSaveScreen: document.getElementById("btn-save-screen"),
+    btnCalc: document.getElementById("btn-calc"),
+    btnDiag: document.getElementById("btn-diag"),
+    btnReviewReady: document.getElementById("btn-review-ready"),
+    btnReopen: document.getElementById("btn-reopen"),
+    btnReset: document.getElementById("btn-reset"),
+    modal: document.getElementById("new-return-modal"),
+    newReturnForm: document.getElementById("new-return-form"),
+    btnCloseModal: document.getElementById("btn-close-modal"),
+    btnCancelModal: document.getElementById("btn-cancel-modal"),
+  };
+
+  function el(tag, attrs, text) {
+    const node = document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === "className") {
+          node.className = v;
+        } else if (k === "disabled" || k === "checked" || k === "required" || k === "selected") {
+          node[k] = Boolean(v);
+        } else if (v !== undefined && v !== null) {
+          node.setAttribute(k, String(v));
+        }
+      }
+    }
+    if (text !== undefined && text !== null) {
+      node.textContent = String(text);
+    }
+    return node;
+  }
+
+  function setStatus(message, kind) {
+    els.statusMsg.textContent = message;
+    els.statusMsg.className = "status-msg" + (kind ? " " + kind : "");
+  }
+
+  function formatMoney(raw) {
+    const num = Number(raw || 0);
+    if (Number.isNaN(num)) return "$0.00";
+    return "$" + num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function deepClone(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+
+  async function mintTokenForUser(userId) {
+    const resp = await fetch("./_emulator/tokens", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user: userId }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const msg = (data.error && data.error.message) || ("Token mint failed (" + resp.status + ")");
+      throw new Error(msg);
+    }
+    authToken = data.access_token;
+    return data;
+  }
+
+  async function apiFetch(relPath, options) {
+    const opts = options ? { ...options } : {};
+    const headers = new Headers(opts.headers || {});
+    if (authToken) {
+      headers.set("Authorization", "Bearer " + authToken);
+    }
+    if (opts.body !== undefined && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    opts.headers = headers;
+    const resp = await fetch(relPath, opts);
+    if (resp.status === 204) {
+      return { ok: true, status: 204, data: null };
+    }
+    const data = await resp.json().catch(() => ({}));
+    return { ok: resp.ok, status: resp.status, data };
+  }
+
+  function extractError(result, fallback) {
+    if (result && result.data && result.data.error && result.data.error.message) {
+      return result.data.error.message;
+    }
+    return fallback || ("Request failed with HTTP " + (result ? result.status : "error"));
+  }
+
+  async function bootAsUser(userId) {
+    state.activeReturn = null;
+    state.draft = null;
+    state.returns = [];
+    state.accessDeniedMessage = null;
+    setStatus("Authenticating as " + userId + "...", "");
+
+    try {
+      await mintTokenForUser(userId);
+    } catch (err) {
+      authToken = null;
+      state.accessDeniedMessage = err.message;
+      renderAll();
+      setStatus(err.message, "err");
+      return;
+    }
+
+    const sess = await apiFetch("./api/v1/session");
+    if (!sess.ok) {
+      state.accessDeniedMessage = extractError(sess, "Session load failed.");
+      renderAll();
+      setStatus(state.accessDeniedMessage, "err");
+      return;
+    }
+
+    state.actor = sess.data.actor;
+    state.taxYear = sess.data.tax_year || state.taxYear;
+    state.organization = sess.data.organization || "";
+    state.screenCatalog = sess.data.screen_catalog || [];
+    state.preparers = sess.data.preparers || [];
+
+    els.yearBadge.textContent = "DT " + String(state.taxYear).slice(-2);
+    els.appTitle.textContent = "Drake Tax " + state.taxYear + " — Individual 1040 Desktop";
+    els.orgLabel.textContent = state.organization;
+    els.summaryYear.textContent = "TY " + state.taxYear;
+
+    renderPreparerSelector();
+    renderScreenMenu();
+    await loadReturns(true);
+  }
+
+  function renderPreparerSelector() {
+    els.preparerSelect.replaceChildren();
+    const list = state.preparers.length ? state.preparers : [];
+    for (const p of list) {
+      const label = p.display_name + " (" + p.id + " · " + p.role + ")";
+      const opt = el("option", { value: p.id, selected: state.actor && state.actor.user_id === p.id }, label);
+      els.preparerSelect.appendChild(opt);
+    }
+    if (state.actor) {
+      els.rolePill.textContent = state.actor.role;
+      els.rolePill.className = "role-pill role-" + state.actor.role;
+    }
+  }
+
+  async function loadReturns(autoOpenFirst) {
+    const params = new URLSearchParams();
+    const q = els.returnFilter.value.trim();
+    const st = els.statusFilter.value;
+    if (q) params.set("q", q);
+    if (st) params.set("status", st);
+    const qs = params.toString() ? "?" + params.toString() : "";
+
+    const res = await apiFetch("./api/v1/returns" + qs);
+    if (!res.ok) {
+      state.returns = [];
+      state.activeReturn = null;
+      state.draft = null;
+      state.accessDeniedMessage = extractError(res, "Access denied.");
+      renderAll();
+      setStatus(state.accessDeniedMessage, "err");
+      return;
+    }
+
+    state.accessDeniedMessage = null;
+    state.returns = res.data.returns || [];
+    renderReturnList();
+
+    if (autoOpenFirst && state.returns.length > 0) {
+      const keepId = state.activeReturn && state.returns.some((r) => r.id === state.activeReturn.id)
+        ? state.activeReturn.id
+        : state.returns[0].id;
+      await openReturn(keepId, false);
+    } else if (state.returns.length === 0) {
+      state.activeReturn = null;
+      state.draft = null;
+      renderAll();
+      setStatus("No returns matched filter.", "");
+    } else {
+      renderAll();
+    }
+  }
+
+  async function openReturn(returnId, announce) {
+    const res = await apiFetch("./api/v1/returns/" + encodeURIComponent(returnId));
+    if (!res.ok) {
+      const msg = extractError(res, "Unable to open return.");
+      setStatus(msg, "err");
+      return;
+    }
+    state.activeReturn = res.data;
+    state.draft = deepClone(res.data.screens);
+    state.activeW2Index = 0;
+    renderAll();
+    if (announce !== false) {
+      setStatus("Opened return " + res.data.id + " (Screen " + state.activeScreen + ").", "ok");
+    } else {
+      setStatus("Ready — " + res.data.id + " loaded.", "ok");
+    }
+  }
+
+  function resolveScreenCode(raw) {
+    const key = String(raw || "").trim().toUpperCase();
+    for (const s of state.screenCatalog) {
+      if (s.code.toUpperCase() === key) return s.code;
+      if ((s.aliases || []).some((a) => a.toUpperCase() === key)) return s.code;
+    }
+    return null;
+  }
+
+  function switchScreen(code) {
+    const canonical = resolveScreenCode(code);
+    if (!canonical) {
+      setStatus("Unknown screen code '" + code + "'. Try 1, 2, W2, 12, 20, 90, 95, or 99.", "err");
+      return;
+    }
+    state.activeScreen = canonical;
+    els.screenJumpInput.value = "";
+    renderScreenMenu();
+    renderActiveScreen();
+    updateToolbarButtons();
+    setStatus("Screen " + canonical + " active.", "");
+  }
+
+  function renderReturnList() {
+    els.returnList.replaceChildren();
+    els.returnCount.textContent = String(state.returns.length);
+    if (state.accessDeniedMessage) {
+      const box = el("div", { className: "notice-box error", style: "margin:6px" }, state.accessDeniedMessage);
+      els.returnList.appendChild(box);
+      return;
+    }
+    if (!state.returns.length) {
+      els.returnList.appendChild(el("div", { style: "padding:10px;color:#64748b" }, "No returns visible."));
+      return;
+    }
+    for (const item of state.returns) {
+      const isActive = state.activeReturn && state.activeReturn.id === item.id;
+      const row = el("button", {
+        type: "button",
+        className: "return-row" + (isActive ? " active" : ""),
+        role: "option",
+        "aria-selected": isActive ? "true" : "false",
+      });
+      row.appendChild(el("span", { className: "return-row-id" }, item.id));
+      row.appendChild(el("span", { className: "badge badge-" + item.status }, item.status.replace("_", " ")));
+      row.appendChild(el("span", { className: "return-row-name" }, item.taxpayer_name || "(Unnamed)"));
+      const diagText = item.error_count > 0 ? (item.error_count + " ERR") : ("W2:" + item.w2_count);
+      row.appendChild(el("span", { className: "return-row-meta" }, diagText));
+      row.appendChild(
+        el(
+          "span",
+          { className: "return-row-meta" },
+          "FS:" + item.filing_status_code + " · ***" + item.ssn_last4 + " · " + (item.assigned_preparer_id || "")
+        )
+      );
+      row.appendChild(el("span", { className: "return-row-meta" }, item.dirty ? "DIRTY" : "CALC"));
+      row.addEventListener("click", () => openReturn(item.id, true));
+      els.returnList.appendChild(row);
+    }
+  }
+
+  function renderScreenMenu() {
+    els.screenMenu.replaceChildren();
+    let lastCat = "";
+    for (const s of state.screenCatalog) {
+      if (s.category !== lastCat) {
+        lastCat = s.category;
+        els.screenMenu.appendChild(el("div", { className: "screen-cat" }, lastCat));
+      }
+      const btn = el("button", {
+        type: "button",
+        className: "screen-btn" + (state.activeScreen === s.code ? " active" : ""),
+      });
+      btn.appendChild(el("span", { className: "screen-code-tag" }, s.code));
+      btn.appendChild(el("span", null, s.title));
+      btn.addEventListener("click", () => switchScreen(s.code));
+      els.screenMenu.appendChild(btn);
+    }
+  }
+
+  function updateToolbarButtons() {
+    const ret = state.activeReturn;
+    const locked = ret && ret.status === "review_ready";
+    const editableScreen = ["1", "2", "W2", "12", "20"].includes(state.activeScreen);
+    const canPractice = Boolean(state.actor && state.actor.can_access_practice);
+
+    els.btnNewReturn.disabled = !canPractice;
+    els.btnSaveScreen.disabled = !(ret && editableScreen && !locked);
+    els.btnCalc.disabled = !ret;
+    els.btnDiag.disabled = !ret;
+    els.btnReviewReady.disabled = !(ret && !locked);
+    els.btnReopen.disabled = !(ret && ret.status !== "in_progress");
+  }
+
+  function renderBanner() {
+    const ret = state.activeReturn;
+    if (!ret) {
+      els.bannerId.textContent = state.accessDeniedMessage ? "Access Denied" : "No Return Selected";
+      els.bannerName.textContent = "";
+      els.bannerStatus.style.display = "none";
+      els.bannerDirty.style.display = "none";
+      els.bannerMeta.textContent = "";
+      return;
+    }
+    const demo = ret.screens["1"] || {};
+    els.bannerId.textContent = ret.id;
+    els.bannerName.textContent = ((demo.first_name || "") + " " + (demo.last_name || "")).trim();
+    els.bannerStatus.style.display = "inline-block";
+    els.bannerStatus.className = "badge badge-" + ret.status;
+    els.bannerStatus.textContent = ret.status.replace("_", " ");
+    els.bannerDirty.style.display = "inline-block";
+    els.bannerDirty.className = "badge " + (ret.dirty ? "badge-dirty" : "badge-clean");
+    els.bannerDirty.textContent = ret.dirty ? "Recalc Needed" : "Calculated";
+    els.bannerMeta.textContent =
+      "TY " + ret.tax_year + " · v" + ret.version + " · Preparer: " + (ret.assigned_preparer_name || ret.assigned_preparer_id || "—");
+  }
+
+  function makeField(labelText, inputEl, extraClass) {
+    const wrap = el("div", { className: "field" + (extraClass ? " " + extraClass : "") });
+    wrap.appendChild(el("label", null, labelText));
+    wrap.appendChild(inputEl);
+    return wrap;
+  }
+
+  function renderActiveScreen() {
+    els.screenViewport.replaceChildren();
+    if (state.accessDeniedMessage) {
+      const card = el("div", { className: "screen-card" });
+      card.appendChild(el("div", { className: "notice-box error" }, state.accessDeniedMessage));
+      card.appendChild(
+        el(
+          "p",
+          null,
+          "Delegated ACL is enforced server-side. Switch to an authorized Tax preparer or Practice Admin in the top-right Preparer menu to work on Individual 1040 returns."
+        )
+      );
+      els.screenViewport.appendChild(card);
+      return;
+    }
+    if (!state.activeReturn || !state.draft) {
+      const card = el("div", { className: "screen-card" });
+      card.appendChild(el("p", null, "Select a Form 1040 return from the Return Selector on the left, or press Alt+N to create a new simulated return."));
+      els.screenViewport.appendChild(card);
+      return;
+    }
+
+    const locked = state.activeReturn.status === "review_ready";
+    if (locked && ["1", "2", "W2", "12", "20"].includes(state.activeScreen)) {
+      const lockNotice = el("div", { className: "notice-box success" });
+      lockNotice.textContent =
+        "This return is marked Review Ready (read-only). Click 'Reopen Return' in the toolbar to unlock data entry screens for edits.";
+      els.screenViewport.appendChild(lockNotice);
+    }
+
+    const code = state.activeScreen;
+    if (code === "1") renderScreen1(locked);
+    else if (code === "2") renderScreen2(locked);
+    else if (code === "W2") renderScreenW2(locked);
+    else if (code === "12") renderScreen12(locked);
+    else if (code === "20") renderScreen20(locked);
+    else if (code === "90") renderScreen90();
+    else if (code === "95") renderScreen95();
+    else if (code === "99") renderScreen99();
+  }
+
+  function renderScreen1(locked) {
+    const d = state.draft["1"];
+    const card = el("div", { className: "screen-card" });
+    const head = el("div", { className: "screen-card-head" });
+    head.appendChild(el("h2", null, "Screen 1 — Name & Address (Basic Demographics)"));
+    head.appendChild(el("span", { className: "kbd-hint" }, "Code: 1 / DEMO"));
+    card.appendChild(head);
+
+    const grid = el("div", { className: "form-grid-3" });
+    const bindText = (key, extraClass, maxLen) => {
+      const inp = el("input", { type: "text", className: extraClass || "", disabled: locked, maxlength: maxLen });
+      inp.value = d[key] || "";
+      inp.addEventListener("input", () => { d[key] = inp.value; });
+      return inp;
+    };
+
+    grid.appendChild(makeField("First Name *", bindText("first_name")));
+    grid.appendChild(makeField("MI", bindText("middle_initial", "mono", 2)));
+    grid.appendChild(makeField("Last Name *", bindText("last_name")));
+    grid.appendChild(makeField("Synthetic SSN (900-XX-XXXX) *", bindText("ssn", "mono", 11)));
+    grid.appendChild(makeField("Date of Birth (YYYY-MM-DD) *", bindText("date_of_birth", "mono", 10)));
+    grid.appendChild(makeField("Occupation", bindText("occupation")));
+
+    const fsSel = el("select", { disabled: locked });
+    const fsOptions = [
+      ["single", "1 - Single"],
+      ["mfj", "2 - Married Filing Jointly"],
+      ["mfs", "3 - Married Filing Separately"],
+      ["hoh", "4 - Head of Household"],
+      ["qss", "5 - Qualifying Surviving Spouse"],
+    ];
+    for (const [val, label] of fsOptions) {
+      fsSel.appendChild(el("option", { value: val, selected: d.filing_status === val }, label));
+    }
+    fsSel.addEventListener("change", () => { d.filing_status = fsSel.value; });
+    grid.appendChild(makeField("Filing Status *", fsSel));
+    grid.appendChild(makeField("Email (*.example)", bindText("email")));
+    grid.appendChild(makeField("Phone (555-01XX)", bindText("phone", "mono")));
+    card.appendChild(grid);
+
+    card.appendChild(el("div", { className: "section-title" }, "Spouse Information (Required for Filing Status 2 - MFJ / 3 - MFS)"));
+    const spGrid = el("div", { className: "form-grid-3" });
+    spGrid.appendChild(makeField("Spouse First Name", bindText("spouse_first_name")));
+    spGrid.appendChild(makeField("Spouse Last Name", bindText("spouse_last_name")));
+    spGrid.appendChild(makeField("Spouse Synthetic SSN", bindText("spouse_ssn", "mono", 11)));
+    card.appendChild(spGrid);
+
+    card.appendChild(el("div", { className: "section-title" }, "Mailing Address"));
+    const addrGrid = el("div", { className: "form-grid-3" });
+    addrGrid.appendChild(makeField("Street Address *", bindText("street"), "span-3"));
+    addrGrid.appendChild(makeField("City *", bindText("city")));
+    addrGrid.appendChild(makeField("State (2-Letter) *", bindText("state", "mono", 2)));
+    addrGrid.appendChild(makeField("ZIP Code *", bindText("zip_code", "mono", 10)));
+    card.appendChild(addrGrid);
+
+    card.appendChild(el("div", { className: "section-title" }, "Preparer Notes"));
+    const notesEl = el("textarea", { rows: 2, disabled: locked });
+    notesEl.value = d.notes || "";
+    notesEl.addEventListener("input", () => { d.notes = notesEl.value; });
+    card.appendChild(makeField("Internal Workpaper Notes", notesEl));
+
+    const bar = el("div", { className: "actions-bar" });
+    const saveBtn = el("button", { type: "button", className: "tb-btn primary", disabled: locked }, "Save Screen 1 (Ctrl+S)");
+    saveBtn.addEventListener("click", () => saveCurrentScreen());
+    bar.appendChild(saveBtn);
+    card.appendChild(bar);
+    els.screenViewport.appendChild(card);
+  }
+
+  function renderScreen2(locked) {
+    const deps = state.draft["2"];
+    const card = el("div", { className: "screen-card" });
+    const head = el("div", { className: "screen-card-head" });
+    head.appendChild(el("h2", null, "Screen 2 — Dependents"));
+    const addBtn = el("button", { type: "button", className: "tb-btn", disabled: locked }, "+ Add Dependent");
+    addBtn.addEventListener("click", () => {
+      deps.push({
+        id: "",
+        first_name: "",
+        last_name: state.draft["1"].last_name || "",
+        ssn: "900-00-0000",
+        relationship: "Child",
+        date_of_birth: "",
+        months_in_home: 12,
+        child_tax_credit_eligible: true,
+      });
+      renderActiveScreen();
+    });
+    head.appendChild(addBtn);
+    card.appendChild(head);
+
+    if (!deps.length) {
+      card.appendChild(el("p", { style: "color:#64748b" }, "No dependents listed on this return."));
+    } else {
+      const table = el("table", { className: "dense-table" });
+      const thead = el("thead");
+      const hrow = el("tr");
+      for (const h of ["First Name", "Last Name", "Synthetic SSN", "Relationship", "DOB", "Mos", "CTC", ""]) {
+        hrow.appendChild(el("th", null, h));
+      }
+      thead.appendChild(hrow);
+      table.appendChild(thead);
+
+      const tbody = el("tbody");
+      deps.forEach((dep, idx) => {
+        const tr = el("tr");
+        const cellInput = (key, cls, width) => {
+          const td = el("td");
+          const inp = el("input", { type: "text", className: cls || "", disabled: locked, style: "width:" + width });
+          inp.value = dep[key] !== undefined && dep[key] !== null ? String(dep[key]) : "";
+          inp.addEventListener("input", () => { dep[key] = inp.value; });
+          td.appendChild(inp);
+          return td;
+        };
+        tr.appendChild(cellInput("first_name", "", "100%"));
+        tr.appendChild(cellInput("last_name", "", "100%"));
+        tr.appendChild(cellInput("ssn", "mono", "96px"));
+        tr.appendChild(cellInput("relationship", "", "76px"));
+        tr.appendChild(cellInput("date_of_birth", "mono", "88px"));
+        const mosTd = el("td");
+        const mosInp = el("input", { type: "number", min: 0, max: 12, disabled: locked, style: "width:48px" });
+        mosInp.value = String(dep.months_in_home ?? 12);
+        mosInp.addEventListener("input", () => { dep.months_in_home = Number(mosInp.value); });
+        mosTd.appendChild(mosInp);
+        tr.appendChild(mosTd);
+
+        const ctcTd = el("td", { style: "text-align:center" });
+        const ctcChk = el("input", { type: "checkbox", checked: Boolean(dep.child_tax_credit_eligible), disabled: locked });
+        ctcChk.addEventListener("change", () => { dep.child_tax_credit_eligible = ctcChk.checked; });
+        ctcTd.appendChild(ctcChk);
+        tr.appendChild(ctcTd);
+
+        const delTd = el("td");
+        const delBtn = el("button", { type: "button", className: "tb-btn danger", disabled: locked }, "Del");
+        delBtn.addEventListener("click", () => {
+          deps.splice(idx, 1);
+          renderActiveScreen();
+        });
+        delTd.appendChild(delBtn);
+        tr.appendChild(delTd);
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      card.appendChild(table);
+    }
+
+    const bar = el("div", { className: "actions-bar" });
+    const saveBtn = el("button", { type: "button", className: "tb-btn primary", disabled: locked }, "Save Screen 2 (Ctrl+S)");
+    saveBtn.addEventListener("click", () => saveCurrentScreen());
+    bar.appendChild(saveBtn);
+    card.appendChild(bar);
+    els.screenViewport.appendChild(card);
+  }
+
+  function renderScreenW2(locked) {
+    const w2s = state.draft["W2"];
+    if (state.activeW2Index >= w2s.length) {
+      state.activeW2Index = Math.max(0, w2s.length - 1);
+    }
+
+    const card = el("div", { className: "screen-card" });
+    const head = el("div", { className: "screen-card-head" });
+    head.appendChild(el("h2", null, "Screen W2 (Code 10) — Form W-2 Wage and Tax Statements"));
+    const addBtn = el("button", { type: "button", className: "tb-btn", disabled: locked }, "+ Add W-2");
+    addBtn.addEventListener("click", () => {
+      w2s.push({
+        id: "",
+        employer_ein: "00-0000001",
+        employer_name: "",
+        employer_street: "",
+        employer_city: "",
+        employer_state: state.draft["1"].state || "IL",
+        employer_zip: "",
+        box1_wages: "0.00",
+        box2_federal_withheld: "0.00",
+        box3_ss_wages: "0.00",
+        box4_ss_tax: "0.00",
+        box5_medicare_wages: "0.00",
+        box6_medicare_tax: "0.00",
+        box12_code: "",
+        box12_amount: "0.00",
+        box15_state: state.draft["1"].state || "IL",
+        box16_state_wages: "0.00",
+        box17_state_tax: "0.00",
+      });
+      state.activeW2Index = w2s.length - 1;
+      renderActiveScreen();
+    });
+    head.appendChild(addBtn);
+    card.appendChild(head);
+
+    const tabs = el("div", { className: "w2-tabs" });
+    w2s.forEach((item, idx) => {
+      const label = "W-2 #" + (idx + 1) + (item.employer_name ? " (" + item.employer_name.slice(0, 18) + ")" : "");
+      const tab = el("button", {
+        type: "button",
+        className: "w2-tab" + (idx === state.activeW2Index ? " active" : ""),
+      }, label);
+      tab.addEventListener("click", () => {
+        state.activeW2Index = idx;
+        renderActiveScreen();
+      });
+      tabs.appendChild(tab);
+    });
+    card.appendChild(tabs);
+
+    if (!w2s.length) {
+      card.appendChild(el("p", { style: "color:#64748b" }, "No Form W-2 entries on this return. Click '+ Add W-2' to enter wage statements."));
+    } else {
+      const w2 = w2s[state.activeW2Index];
+      const bindW2 = (key, cls, maxLen) => {
+        const inp = el("input", { type: "text", className: cls || "", disabled: locked, maxlength: maxLen });
+        inp.value = w2[key] || "";
+        inp.addEventListener("input", () => { w2[key] = inp.value; });
+        return inp;
+      };
+
+      card.appendChild(el("div", { className: "section-title" }, "Employer Information (Boxes b & c)"));
+      const empGrid = el("div", { className: "form-grid-3" });
+      empGrid.appendChild(makeField("Box b — Employer EIN (00-XXXXXXX) *", bindW2("employer_ein", "mono", 10)));
+      empGrid.appendChild(makeField("Box c — Employer Name *", bindW2("employer_name"), "span-2"));
+      empGrid.appendChild(makeField("Employer Street", bindW2("employer_street")));
+      empGrid.appendChild(makeField("City", bindW2("employer_city")));
+      empGrid.appendChild(makeField("State (2-Letter)", bindW2("employer_state", "mono", 2)));
+      empGrid.appendChild(makeField("ZIP", bindW2("employer_zip", "mono", 10)));
+      card.appendChild(empGrid);
+
+      card.appendChild(el("div", { className: "section-title" }, "Federal Wages & Withholding (Boxes 1–6 & 12)"));
+      const boxGrid = el("div", { className: "form-grid" });
+      boxGrid.appendChild(makeField("Box 1 — Wages, tips, other comp ($)", bindW2("box1_wages", "num")));
+      boxGrid.appendChild(makeField("Box 2 — Federal income tax withheld ($)", bindW2("box2_federal_withheld", "num")));
+      boxGrid.appendChild(makeField("Box 3 — Social security wages ($)", bindW2("box3_ss_wages", "num")));
+      boxGrid.appendChild(makeField("Box 4 — Social security tax withheld ($)", bindW2("box4_ss_tax", "num")));
+      boxGrid.appendChild(makeField("Box 5 — Medicare wages and tips ($)", bindW2("box5_medicare_wages", "num")));
+      boxGrid.appendChild(makeField("Box 6 — Medicare tax withheld ($)", bindW2("box6_medicare_tax", "num")));
+      boxGrid.appendChild(makeField("Box 12 — Code (e.g. D, DD, W)", bindW2("box12_code", "mono", 4)));
+      boxGrid.appendChild(makeField("Box 12 — Amount ($)", bindW2("box12_amount", "num")));
+      card.appendChild(boxGrid);
+
+      card.appendChild(el("div", { className: "section-title" }, "State Information (Boxes 15–17)"));
+      const stGrid = el("div", { className: "form-grid-3" });
+      stGrid.appendChild(makeField("Box 15 — State", bindW2("box15_state", "mono", 2)));
+      stGrid.appendChild(makeField("Box 16 — State wages ($)", bindW2("box16_state_wages", "num")));
+      stGrid.appendChild(makeField("Box 17 — State income tax ($)", bindW2("box17_state_tax", "num")));
+      card.appendChild(stGrid);
+    }
+
+    const bar = el("div", { className: "actions-bar" });
+    if (w2s.length > 0) {
+      const delBtn = el("button", { type: "button", className: "tb-btn danger", disabled: locked }, "Remove This W-2");
+      delBtn.addEventListener("click", () => {
+        w2s.splice(state.activeW2Index, 1);
+        state.activeW2Index = Math.max(0, state.activeW2Index - 1);
+        renderActiveScreen();
+      });
+      bar.appendChild(delBtn);
+    }
+    const saveBtn = el("button", { type: "button", className: "tb-btn primary", disabled: locked }, "Save Screen W2 (Ctrl+S)");
+    saveBtn.addEventListener("click", () => saveCurrentScreen());
+    bar.appendChild(saveBtn);
+    card.appendChild(bar);
+    els.screenViewport.appendChild(card);
+  }
+
+  function renderScreen12(locked) {
+    const d = state.draft["12"];
+    const card = el("div", { className: "screen-card" });
+    const head = el("div", { className: "screen-card-head" });
+    head.appendChild(el("h2", null, "Screen 12 (INT) — Interest & Dividends (1099-INT / 1099-DIV)"));
+    card.appendChild(head);
+
+    const grid = el("div", { className: "form-grid" });
+    const bindNum = (key) => {
+      const inp = el("input", { type: "text", className: "num", disabled: locked });
+      inp.value = d[key] || "0.00";
+      inp.addEventListener("input", () => { d[key] = inp.value; });
+      return inp;
+    };
+    grid.appendChild(makeField("Line 2b — Taxable Interest ($)", bindNum("taxable_interest")));
+    grid.appendChild(makeField("Line 3b — Ordinary Dividends ($)", bindNum("ordinary_dividends")));
+    grid.appendChild(makeField("Line 3a — Qualified Dividends ($)", bindNum("qualified_dividends")));
+    grid.appendChild(makeField("Federal Tax Withheld on 1099 ($)", bindNum("federal_tax_withheld")));
+    card.appendChild(grid);
+
+    const bar = el("div", { className: "actions-bar" });
+    const saveBtn = el("button", { type: "button", className: "tb-btn primary", disabled: locked }, "Save Screen 12 (Ctrl+S)");
+    saveBtn.addEventListener("click", () => saveCurrentScreen());
+    bar.appendChild(saveBtn);
+    card.appendChild(bar);
+    els.screenViewport.appendChild(card);
+  }
+
+  function renderScreen20(locked) {
+    const d = state.draft["20"];
+    const card = el("div", { className: "screen-card" });
+    const head = el("div", { className: "screen-card-head" });
+    head.appendChild(el("h2", null, "Screen 20 (DED) — Deductions, Adjustments & Payments"));
+    card.appendChild(head);
+
+    const bindNum = (key) => {
+      const inp = el("input", { type: "text", className: "num", disabled: locked });
+      inp.value = d[key] || "0.00";
+      inp.addEventListener("input", () => { d[key] = inp.value; });
+      return inp;
+    };
+
+    const grid = el("div", { className: "form-grid" });
+    const methodSel = el("select", { disabled: locked });
+    for (const [val, label] of [
+      ["auto", "Auto (Greater of Standard or Itemized)"],
+      ["standard", "Force Standard Deduction"],
+      ["itemized", "Force Itemized Deductions (Schedule A)"],
+    ]) {
+      methodSel.appendChild(el("option", { value: val, selected: d.deduction_method === val }, label));
+    }
+    methodSel.addEventListener("change", () => { d.deduction_method = methodSel.value; });
+    grid.appendChild(makeField("Deduction Election", methodSel, "span-2"));
+    grid.appendChild(makeField("IRA Deduction Adjustment ($)", bindNum("ira_deduction")));
+    grid.appendChild(makeField("HSA Deduction Adjustment ($)", bindNum("hsa_deduction")));
+    grid.appendChild(makeField("Educator Expenses ($)", bindNum("educator_expenses")));
+    grid.appendChild(makeField("Estimated Tax Payments ($)", bindNum("estimated_tax_payments")));
+    card.appendChild(grid);
+
+    card.appendChild(el("div", { className: "section-title" }, "Simulated Itemized Deductions (Schedule A)"));
+    const itemGrid = el("div", { className: "form-grid" });
+    itemGrid.appendChild(makeField("State & Local Taxes — SALT (Capped $10,000)", bindNum("state_local_taxes")));
+    itemGrid.appendChild(makeField("Home Mortgage Interest ($)", bindNum("mortgage_interest")));
+    itemGrid.appendChild(makeField("Charitable Contributions ($)", bindNum("charitable_contributions")));
+    itemGrid.appendChild(makeField("Deductible Medical Expenses ($)", bindNum("medical_deductible")));
+    card.appendChild(itemGrid);
+
+    const bar = el("div", { className: "actions-bar" });
+    const saveBtn = el("button", { type: "button", className: "tb-btn primary", disabled: locked }, "Save Screen 20 (Ctrl+S)");
+    saveBtn.addEventListener("click", () => saveCurrentScreen());
+    bar.appendChild(saveBtn);
+    card.appendChild(bar);
+    els.screenViewport.appendChild(card);
+  }
+
+  function renderScreen90() {
+    const ret = state.activeReturn;
+    const c = ret.calculation || {};
+    const lines = c.lines || {};
+    const card = el("div", { className: "screen-card" });
+    const head = el("div", { className: "screen-card-head" });
+    head.appendChild(el("h2", null, "Screen 90 (CALC) — Simulated Form 1040 Calculation Summary"));
+    const calcBtn = el("button", { type: "button", className: "tb-btn primary" }, "Recalculate Now (Ctrl+V)");
+    calcBtn.addEventListener("click", () => calculateReturn());
+    head.appendChild(calcBtn);
+    card.appendChild(head);
+
+    if (ret.dirty) {
+      card.appendChild(
+        el(
+          "div",
+          { className: "notice-box error" },
+          "Calculation is STALE — data entry screens were modified after the last calculation. Press Ctrl+V or click Recalculate Now."
+        )
+      );
+    }
+
+    const table = el("table", { className: "dense-table" });
+    const thead = el("thead");
+    const htr = el("tr");
+    htr.appendChild(el("th", { style: "width:78px" }, "1040 Line"));
+    htr.appendChild(el("th", null, "Description"));
+    htr.appendChild(el("th", { className: "num", style: "width:140px" }, "Simulated Amount"));
+    thead.appendChild(htr);
+    table.appendChild(thead);
+
+    const rows = [
+      ["Line 1a", "Total W-2 Wages, salaries, tips (" + (c.w2_count || 0) + " W-2s)", lines.line_1a_wages, ""],
+      ["Line 2b", "Taxable interest", lines.line_2b_taxable_interest, ""],
+      ["Line 3b", "Ordinary dividends (Qualified: " + formatMoney(lines.line_3a_qualified_dividends) + ")", lines.line_3b_ordinary_dividends, ""],
+      ["Line 9", "Total income", lines.line_9_total_income, "total-row"],
+      ["Line 10", "Adjustments to income", lines.line_10_adjustments, ""],
+      ["Line 11", "Adjusted Gross Income (AGI)", lines.line_11_agi, "total-row"],
+      ["Line 12", "Deduction (" + (c.deduction_method_used || "standard") + "; std " + formatMoney(c.standard_deduction) + " / item " + formatMoney(c.itemized_deduction) + ")", lines.line_12_deduction, ""],
+      ["Line 15", "Taxable income", lines.line_15_taxable_income, "total-row"],
+      ["Line 16", "Simulated Federal Income Tax (Marginal: " + ((c.rates && c.rates.marginal_bracket_pct) || "0.0") + "%)", lines.line_16_tax, ""],
+      ["Line 19", "Simulated Child Tax Credit (" + (c.eligible_child_count || 0) + " eligible)", lines.line_19_child_tax_credit, ""],
+      ["Line 24", "Total Simulated Tax (Effective rate: " + ((c.rates && c.rates.effective_tax_rate_pct) || "0.00") + "%)", lines.line_24_total_tax, "total-row"],
+      ["Line 25a", "Federal income tax withheld from Form W-2", lines.line_25a_w2_withholding, ""],
+      ["Line 25d", "Total federal tax withheld", lines.line_25d_total_withholding, ""],
+      ["Line 26", "Estimated tax payments", lines.line_26_estimated_payments, ""],
+      ["Line 33", "Total payments", lines.line_33_total_payments, "total-row"],
+      ["Line 34", "Simulated Overpayment / Refund", lines.line_34_refund, Number(lines.line_34_refund || 0) > 0 ? "outcome-refund" : ""],
+      ["Line 37", "Simulated Amount You Owe", lines.line_37_amount_owed, Number(lines.line_37_amount_owed || 0) > 0 ? "outcome-owed" : ""],
+    ];
+    const tbody = el("tbody");
+    for (const [lineNo, desc, val, cls] of rows) {
+      const tr = el("tr", cls ? { className: cls } : null);
+      tr.appendChild(el("td", { style: "font-family:var(--font-mono);font-weight:700" }, lineNo));
+      tr.appendChild(el("td", null, desc));
+      tr.appendChild(el("td", { className: "num" }, formatMoney(val)));
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    card.appendChild(table);
+    card.appendChild(
+      el(
+        "p",
+        { style: "margin:8px 0 0;font-size:11px;color:#64748b" },
+        c.disclaimer || "Simulated local 1040 calculation for testing only. Not tax advice or official IRS filing."
+      )
+    );
+    els.screenViewport.appendChild(card);
+  }
+
+  function renderScreen95() {
+    const ret = state.activeReturn;
+    const diags = ret.diagnostics || [];
+    const card = el("div", { className: "screen-card" });
+    const head = el("div", { className: "screen-card-head" });
+    head.appendChild(el("h2", null, "Screen 95 (DIAG) — Diagnostics, EF Messages & Notes"));
+    card.appendChild(head);
+
+    const table = el("table", { className: "dense-table" });
+    const thead = el("thead");
+    const htr = el("tr");
+    for (const h of ["Code", "Severity", "Screen", "Message", "Action"]) {
+      htr.appendChild(el("th", null, h));
+    }
+    thead.appendChild(htr);
+    table.appendChild(thead);
+
+    const tbody = el("tbody");
+    for (const d of diags) {
+      const tr = el("tr");
+      tr.appendChild(el("td", { style: "font-family:var(--font-mono);font-weight:700" }, d.code));
+      const sevClass = d.severity === "error" ? "badge-err" : (d.severity === "warning" ? "badge-warn" : "badge-info");
+      const sevTd = el("td");
+      sevTd.appendChild(el("span", { className: "badge " + sevClass }, d.severity));
+      tr.appendChild(sevTd);
+      tr.appendChild(el("td", { style: "font-family:var(--font-mono)" }, d.screen));
+      tr.appendChild(el("td", null, d.message));
+      const actTd = el("td");
+      const jumpBtn = el("button", { type: "button", className: "tb-btn" }, "Go to " + d.screen);
+      jumpBtn.addEventListener("click", () => switchScreen(d.screen));
+      actTd.appendChild(jumpBtn);
+      tr.appendChild(actTd);
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    card.appendChild(table);
+    els.screenViewport.appendChild(card);
+  }
+
+  function renderScreen99() {
+    const ret = state.activeReturn;
+    const summary = ret.diagnostics_summary || {};
+    const rev = ret.review || {};
+    const card = el("div", { className: "screen-card" });
+    const head = el("div", { className: "screen-card-head" });
+    head.appendChild(el("h2", null, "Screen 99 (REV) — Review Ready & Local Sign-Off"));
+    card.appendChild(head);
+
+    const checks = [
+      ["Calculation Up-To-Date", !ret.dirty, ret.dirty ? "STALE — Run Calculate (Ctrl+V)" : "CURRENT"],
+      ["Zero Blocking EF Errors", (summary.blocking_errors || 0) === 0, (summary.blocking_errors || 0) + " blocking error(s)"],
+      ["Current Return Status", ret.status === "review_ready", ret.status.toUpperCase()],
+      ["IRS E-File Transmission", false, "DISABLED (Local Simulator — No Actual Filing)"],
+    ];
+    for (const [label, ok, detail] of checks) {
+      const row = el("div", { className: "checklist-row" });
+      row.appendChild(el("strong", null, label));
+      row.appendChild(el("span", { className: "badge " + (ok ? "badge-clean" : "badge-warn") }, detail));
+      card.appendChild(row);
+    }
+
+    const notesEl = el("textarea", { id: "review-notes-input", rows: 3, disabled: ret.status === "review_ready" });
+    notesEl.value = rev.notes || "";
+    card.appendChild(makeField("Reviewer Sign-Off Notes", notesEl));
+
+    if (rev.ready && rev.marked_at) {
+      card.appendChild(
+        el(
+          "div",
+          { className: "notice-box success", style: "margin-top:8px" },
+          "Marked Review Ready by " + (rev.marked_by_name || rev.marked_by_id) + " at " + rev.marked_at + "."
+        )
+      );
+    }
+
+    const bar = el("div", { className: "actions-bar" });
+    if (ret.status === "review_ready") {
+      const reopenBtn = el("button", { type: "button", className: "tb-btn primary" }, "Reopen Return for Editing");
+      reopenBtn.addEventListener("click", () => reopenReturn());
+      bar.appendChild(reopenBtn);
+    } else {
+      const readyBtn = el("button", { type: "button", className: "tb-btn success" }, "Mark Review Ready");
+      readyBtn.addEventListener("click", () => markReviewReady(notesEl.value));
+      bar.appendChild(readyBtn);
+    }
+    const disabledEfile = el("button", { type: "button", className: "tb-btn", disabled: true }, "Transmit E-File (Disabled in Simulator)");
+    bar.appendChild(disabledEfile);
+    card.appendChild(bar);
+    els.screenViewport.appendChild(card);
+  }
+
+  function renderDock() {
+    els.dockTotals.replaceChildren();
+    els.dockDiagnostics.replaceChildren();
+    els.dockAudit.replaceChildren();
+
+    const ret = state.activeReturn;
+    if (!ret) {
+      els.dockTotals.appendChild(el("div", { style: "color:#64748b" }, "No active return."));
+      return;
+    }
+
+    const calc = ret.calculation || {};
+    const lines = calc.lines || {};
+    const kvItems = [
+      ["W-2 Wages (1a)", formatMoney(lines.line_1a_wages), ""],
+      ["AGI (Line 11)", formatMoney(lines.line_11_agi), ""],
+      ["Deduction (12)", formatMoney(lines.line_12_deduction), ""],
+      ["Taxable Inc (15)", formatMoney(lines.line_15_taxable_income), ""],
+      ["Total Tax (24)", formatMoney(lines.line_24_total_tax), ""],
+      ["Payments (33)", formatMoney(lines.line_33_total_payments), ""],
+    ];
+    if (Number(lines.line_34_refund || 0) > 0) {
+      kvItems.push(["Refund (34)", formatMoney(lines.line_34_refund), "refund"]);
+    } else {
+      kvItems.push(["Amount Owed (37)", formatMoney(lines.line_37_amount_owed), Number(lines.line_37_amount_owed || 0) > 0 ? "owed" : ""]);
+    }
+    for (const [k, v, cls] of kvItems) {
+      const row = el("div", { className: "kv-row" });
+      row.appendChild(el("span", null, k));
+      row.appendChild(el("span", { className: "kv-val" + (cls ? " " + cls : "") }, v));
+      els.dockTotals.appendChild(row);
+    }
+
+    const diags = ret.diagnostics || [];
+    for (const d of diags) {
+      const btn = el("button", { type: "button", className: "diag-item sev-" + d.severity });
+      btn.appendChild(el("strong", null, d.code + " [Screen " + d.screen + "]"));
+      btn.appendChild(el("span", null, d.message));
+      btn.addEventListener("click", () => switchScreen(d.screen));
+      els.dockDiagnostics.appendChild(btn);
+    }
+
+    const logs = (ret.audit_log || []).slice().reverse().slice(0, 8);
+    for (const entry of logs) {
+      const div = el("div", { className: "audit-entry" });
+      div.appendChild(el("div", { className: "audit-meta" }, entry.action + " · " + entry.actor_name));
+      div.appendChild(el("div", null, entry.summary));
+      els.dockAudit.appendChild(div);
+    }
+  }
+
+  function renderAll() {
+    renderReturnList();
+    renderScreenMenu();
+    renderBanner();
+    renderActiveScreen();
+    renderDock();
+    updateToolbarButtons();
+  }
+
+  async function saveCurrentScreen() {
+    const ret = state.activeReturn;
+    if (!ret || !state.draft) return;
+    const code = state.activeScreen;
+    if (!["1", "2", "W2", "12", "20"].includes(code)) return;
+
+    let payload;
+    if (code === "2") payload = { dependents: state.draft["2"], expected_version: ret.version };
+    else if (code === "W2") payload = { w2s: state.draft["W2"], expected_version: ret.version };
+    else payload = { ...state.draft[code], expected_version: ret.version };
+
+    setStatus("Saving Screen " + code + "...", "");
+    const res = await apiFetch(
+      "./api/v1/returns/" + encodeURIComponent(ret.id) + "/screens/" + encodeURIComponent(code),
+      { method: "PUT", body: JSON.stringify(payload) }
+    );
+    if (!res.ok) {
+      setStatus(extractError(res, "Save failed."), "err");
+      return;
+    }
+    state.activeReturn = res.data;
+    state.draft = deepClone(res.data.screens);
+    await loadReturns(false);
+    setStatus("Saved Screen " + code + " (v" + res.data.version + "). Press Ctrl+V to recalculate.", "ok");
+  }
+
+  async function calculateReturn() {
+    const ret = state.activeReturn;
+    if (!ret) return;
+    setStatus("Calculating simulated Form 1040 for " + ret.id + "...", "");
+    const res = await apiFetch(
+      "./api/v1/returns/" + encodeURIComponent(ret.id) + "/calculate",
+      { method: "POST" }
+    );
+    if (!res.ok) {
+      setStatus(extractError(res, "Calculation failed."), "err");
+      return;
+    }
+    state.activeReturn = res.data;
+    state.draft = deepClone(res.data.screens);
+    state.activeScreen = "90";
+    await loadReturns(false);
+    setStatus("Calculated " + ret.id + " — viewing Screen 90 (Simulated Form 1040).", "ok");
+  }
+
+  async function markReviewReady(notes) {
+    const ret = state.activeReturn;
+    if (!ret) return;
+    const res = await apiFetch(
+      "./api/v1/returns/" + encodeURIComponent(ret.id) + "/review-ready",
+      { method: "POST", body: JSON.stringify({ notes: notes || "" }) }
+    );
+    if (!res.ok) {
+      setStatus(extractError(res, "Cannot mark Review Ready."), "err");
+      if (res.data && res.data.error && res.data.error.code === "blocking_diagnostics") {
+        state.activeScreen = "95";
+        renderAll();
+      }
+      return;
+    }
+    state.activeReturn = res.data;
+    state.draft = deepClone(res.data.screens);
+    state.activeScreen = "99";
+    await loadReturns(false);
+    setStatus("Return " + ret.id + " marked Review Ready.", "ok");
+  }
+
+  async function reopenReturn() {
+    const ret = state.activeReturn;
+    if (!ret) return;
+    const res = await apiFetch(
+      "./api/v1/returns/" + encodeURIComponent(ret.id) + "/reopen",
+      { method: "POST", body: JSON.stringify({ reason: "Reopened from Drake desktop UI." }) }
+    );
+    if (!res.ok) {
+      setStatus(extractError(res, "Reopen failed."), "err");
+      return;
+    }
+    state.activeReturn = res.data;
+    state.draft = deepClone(res.data.screens);
+    await loadReturns(false);
+    setStatus("Return " + ret.id + " reopened for editing.", "ok");
+  }
+
+  async function resetEmulator() {
+    setStatus("Resetting Drake emulator to deterministic seed...", "");
+    const res = await fetch("./_emulator/reset", { method: "POST" });
+    if (!res.ok) {
+      setStatus("Reset failed (" + res.status + ").", "err");
+      return;
+    }
+    const targetUser = (state.actor && state.actor.user_id) || BOOTSTRAP.defaultUser;
+    await bootAsUser(targetUser);
+    setStatus("Emulator reset to deterministic world seed.", "ok");
+  }
+
+  function openNewReturnModal() {
+    els.newReturnForm.reset();
+    els.modal.classList.add("open");
+    document.getElementById("nr-first").focus();
+  }
+
+  function closeNewReturnModal() {
+    els.modal.classList.remove("open");
+  }
+
+  // Wire up events
+  els.preparerSelect.addEventListener("change", () => {
+    const nextUser = els.preparerSelect.value;
+    if (nextUser) bootAsUser(nextUser);
+  });
+
+  els.returnFilter.addEventListener("input", () => loadReturns(false));
+  els.statusFilter.addEventListener("change", () => loadReturns(false));
+
+  els.screenJumpForm.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    switchScreen(els.screenJumpInput.value);
+  });
+
+  els.btnRefresh.addEventListener("click", () => loadReturns(false));
+  els.btnNewReturn.addEventListener("click", openNewReturnModal);
+  els.btnSaveScreen.addEventListener("click", saveCurrentScreen);
+  els.btnCalc.addEventListener("click", calculateReturn);
+  els.btnDiag.addEventListener("click", () => switchScreen("95"));
+  els.btnReviewReady.addEventListener("click", () => {
+    const notesInput = document.getElementById("review-notes-input");
+    markReviewReady(notesInput ? notesInput.value : "");
+  });
+  els.btnReopen.addEventListener("click", reopenReturn);
+  els.btnReset.addEventListener("click", resetEmulator);
+  els.btnCloseModal.addEventListener("click", closeNewReturnModal);
+  els.btnCancelModal.addEventListener("click", closeNewReturnModal);
+
+  els.newReturnForm.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const payload = {
+      first_name: document.getElementById("nr-first").value.trim(),
+      last_name: document.getElementById("nr-last").value.trim(),
+      ssn: document.getElementById("nr-ssn").value.trim(),
+      date_of_birth: document.getElementById("nr-dob").value.trim(),
+      filing_status: document.getElementById("nr-fs").value,
+      street: document.getElementById("nr-street").value.trim(),
+      city: document.getElementById("nr-city").value.trim(),
+      state: document.getElementById("nr-state").value.trim().toUpperCase(),
+      zip_code: document.getElementById("nr-zip").value.trim(),
+    };
+    const res = await apiFetch("./api/v1/returns", { method: "POST", body: JSON.stringify(payload) });
+    if (!res.ok) {
+      setStatus(extractError(res, "Unable to create return."), "err");
+      return;
+    }
+    closeNewReturnModal();
+    state.activeReturn = res.data;
+    state.draft = deepClone(res.data.screens);
+    state.activeScreen = "1";
+    await loadReturns(false);
+    setStatus("Created return " + res.data.id + ".", "ok");
+  });
+
+  // Keyboard shortcuts (Drake-style keyboard-first workflow)
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      if (els.modal.classList.contains("open")) {
+        closeNewReturnModal();
+      }
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") {
+      ev.preventDefault();
+      if (!els.btnSaveScreen.disabled) saveCurrentScreen();
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "v" && !ev.shiftKey) {
+      const tag = (document.activeElement && document.activeElement.tagName || "").toLowerCase();
+      if (tag !== "input" && tag !== "textarea") {
+        ev.preventDefault();
+        if (!els.btnCalc.disabled) calculateReturn();
+      }
+      return;
+    }
+    if (ev.key === "F6") {
+      ev.preventDefault();
+      if (!els.btnDiag.disabled) switchScreen("95");
+      return;
+    }
+    if (ev.altKey && ev.key.toLowerCase() === "g") {
+      ev.preventDefault();
+      els.screenJumpInput.focus();
+      els.screenJumpInput.select();
+      return;
+    }
+    if (ev.altKey && ev.key.toLowerCase() === "n") {
+      ev.preventDefault();
+      if (!els.btnNewReturn.disabled) openNewReturnModal();
+      return;
+    }
+    if (ev.altKey && ev.key.toLowerCase() === "r") {
+      ev.preventDefault();
+      loadReturns(false);
+    }
+  });
+
+  // Auto-open as first synthetic employee using same-origin POST ./_emulator/tokens
+  if (BOOTSTRAP.defaultUser) {
+    bootAsUser(BOOTSTRAP.defaultUser);
+  } else {
+    setStatus("No synthetic employee configured.", "err");
+  }
+})();
+</script>
+</body>
+</html>

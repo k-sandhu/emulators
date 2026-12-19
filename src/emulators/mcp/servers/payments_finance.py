@@ -2763,6 +2763,31 @@ async def _qt_get_quote(c: McpCallContext, args: dict[str, Any]) -> Any:
     )
 
 
+async def _qt_chain(c: McpCallContext, args: dict[str, Any]) -> Any:
+    return await c.api_json(
+        "GET",
+        f"/v1/symbols/{int(args['symbol_id'])}/options",
+        host=_QT_HOST,
+        use_bearer=True,
+        user=_qt_user(c),
+        scopes=_QT_SCOPES,
+        app_only=False,
+    )
+
+
+async def _qt_option_quotes(c: McpCallContext, args: dict[str, Any]) -> Any:
+    return await c.api_json(
+        "POST",
+        "/v1/markets/quotes/options",
+        json_body={"ids": args["ids"]},
+        host=_QT_HOST,
+        use_bearer=True,
+        user=_qt_user(c),
+        scopes=_QT_SCOPES,
+        app_only=False,
+    )
+
+
 async def _qt_get_server_time(c: McpCallContext, _args: dict[str, Any]) -> Any:
     return await c.api_json(
         "GET",
@@ -2801,11 +2826,33 @@ QUESTRADE_SPEC = McpServerSpec(
     official_reference=None,
     official_notes=(
         "Custom full-coverage MCP server backed by Questrade v1 accounts, balances, positions, "
-        "activities, symbols, market quotes, server time, and the deposit simulation action. "
+        "activities, symbols, market quotes, option chains and quotes, server time, and simulated deposits. "
         "Order entry/reading endpoints are outside the read-only Questrade brokerage subset."
     ),
     instructions="Use Questrade MCP tools to inspect Canadian Margin/TFSA balances, positions, activities, and quotes.",
     tools=[
+        tool(
+            "get_option_chain",
+            "List expirations, strikes and contract IDs for an underlying.",
+            _qt_chain,
+            {"symbol_id": {"type": "integer", "minimum": 1}},
+            "symbol_id",
+        ),
+        tool(
+            "get_option_quotes",
+            "Read option quotes by contract ID.",
+            _qt_option_quotes,
+            {
+                "ids": {
+                    "type": "array",
+                    "items": {"type": "integer", "minimum": 1},
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "uniqueItems": True,
+                }
+            },
+            "ids",
+        ),
         McpTool(
             name="list_accounts",
             description="List Questrade Margin and TFSA brokerage accounts for the active user.",

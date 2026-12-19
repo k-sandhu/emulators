@@ -10,8 +10,8 @@ import pytest
 @pytest.mark.sdk
 def test_alpaca_sdk(emulator_intercept: Any) -> None:
     pytest.importorskip("alpaca")
-    from alpaca.data.historical import StockHistoricalDataClient
-    from alpaca.data.requests import StockBarsRequest, StockLatestQuoteRequest
+    from alpaca.data.historical import OptionHistoricalDataClient, StockHistoricalDataClient
+    from alpaca.data.requests import OptionChainRequest, StockBarsRequest, StockLatestQuoteRequest
     from alpaca.data.timeframe import TimeFrame
     from alpaca.trading.client import TradingClient
     from alpaca.trading.enums import OrderSide, OrderStatus, TimeInForce
@@ -46,3 +46,11 @@ def test_alpaca_sdk(emulator_intercept: Any) -> None:
     assert quotes["AAPL"].ask_price == 200.01
     bars = data.get_stock_bars(StockBarsRequest(symbol_or_symbols="MSFT", timeframe=TimeFrame.Day))
     assert bars["MSFT"][-1].close == 400.0
+    options = OptionHistoricalDataClient(*credentials)
+    chain = options.get_option_chain(OptionChainRequest(underlying_symbol="HAG"))
+    assert len(chain) == 20
+    for symbol, snapshot in chain.items():
+        assert symbol.startswith("HAG")
+        assert snapshot.latest_quote.bid_price < snapshot.latest_quote.ask_price
+        assert snapshot.implied_volatility > 0
+        assert -1 <= snapshot.greeks.delta <= 1

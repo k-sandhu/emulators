@@ -55,12 +55,17 @@ portfolio time series use JSON numbers.
 | GET | `/v2/orders/{id}`, `/v2/orders:by_client_order_id` | Retrieve by order ID or `client_order_id` query |
 | PATCH | `/v2/orders/{id}` | Replace an unfilled limit order and link both order IDs |
 | DELETE | `/v2/orders/{id}`, `/v2/orders` | Cancel one (204) or all open orders (207) |
-| GET | `/v2/stocks/quotes/latest`, `/v2/stocks/{symbol}/quotes/latest` | Bid, ask, sizes and timestamp on the data host |
-| GET | `/v2/stocks/bars/latest`, `/v2/stocks/{symbol}/bars/latest` | Latest synthetic minute bar on the data host |
-| GET | `/v2/stocks/bars`, `/v2/stocks/{symbol}/bars` | [Historical OHLCV](https://docs.alpaca.markets/us/reference/stockbars) with timeframe, inclusive start and end, sort and opaque page token |
+| GET | `/v2/stocks/quotes/latest`, `/v2/stocks/{symbol}/quotes/latest` | Bid, ask, sizes and timestamp on the data host (accepts `feed` in `iex`, `sip`, `otc`) |
+| GET | `/v2/stocks/bars/latest`, `/v2/stocks/{symbol}/bars/latest` | Latest synthetic minute bar on the data host (accepts `feed`) |
+| GET | `/v2/stocks/bars`, `/v2/stocks/{symbol}/bars` | [Historical OHLCV](https://docs.alpaca.markets/us/reference/stockbars) with timeframe, `adjustment`, `feed`, `asof` (or `-`), inclusive start and end, sort and opaque page token |
+| GET | `/v1beta1/options/snapshots/{symbol}` | Deterministic synthetic option chain snapshots keyed by compact OCC symbol (e.g. `HAG261120C00100000`) on the data host with `feed` (`indicative`, `opra`), `limit` (default 100, max 1000) and `page_token` |
 
 For multi-symbol data, pass `symbols=AAPL,MSFT`. The bar limit applies across symbols (default
-1,000 and max 10,000). Pass `next_page_token` back as `page_token` with the same query.
+1,000 and max 10,000). Daily bar timestamps are UTC RFC3339 aligned to midnight
+`America/New_York`. Option snapshots return `latestQuote`, `latestTrade`, `dailyBar`,
+`impliedVolatility` and Black-Scholes `greeks` (`delta`, `theta`, `gamma`, `rho`, `vega`)
+for two monthly third-Friday expirations and five strikes around the current mark. Pass
+`next_page_token` back as `page_token` with the same query.
 
 ## Actions and webhooks
 
@@ -92,7 +97,13 @@ The optional official SDK test runs with
   dates, caps at 365 days, approximates months as 30 days and includes today's snapshot.
 - Data fixtures cover 21 weekdays of daily bars and 60 one-minute bars on the last seeded weekday.
   Without a start date, queries use that last session. Latest bars follow the simulated mark.
-  Data feeds, adjustments and historical quote replay are omitted.
+  Stock `feed` (`iex`, `sip`, `otc`), `adjustment` (`raw`, `split`, `dividend`, `spin-off`, `all`)
+  and `asof` (date/instant or `-`) are validated and bound to page tokens, but feed differences,
+  corporate-action adjustments and historical quote replay are omitted.
+- Option snapshots are a read-only synthetic subset priced with constant-rate Black-Scholes off
+  the equity mark (two monthly expirations, five strikes, call and put). Options trading,
+  historical option bars/trades, contract filters (`type`, expiration/strike bounds), `prevDailyBar`,
+  multi-symbol option snapshots and OPRA entitlement gating are omitted.
 - OAuth login is headless and supports paper accounts only. The public client registration workflow,
   dashboard, live trading and Broker API are outside this provider.
 

@@ -1,4 +1,4 @@
-"""Global MCP catalog invariants (all 55 providers covered + explicit official parity) and real stdio/SSE tests."""
+"""Global MCP catalog invariants, explicit official parity and real stdio/SSE tests."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ def test_every_provider_has_mcp_server_with_explicit_official_parity() -> None:
     specs = discover_mcp_specs()
     missing = sorted(set(providers) - set(specs))
     assert not missing, f"Providers missing MCP servers: {missing}"
-    assert len(specs) >= 55
+    assert len(specs) >= 65
 
     for name, spec in specs.items():
         assert spec.provider == name
