@@ -195,18 +195,19 @@ def append_audit(
     *,
     worksheet_id: str | None = None,
 ) -> dict[str, Any]:
-    seq = ctx.ids.sequence("audit_seq", start=1)
-    event = {
-        "id": f"AUD-{seq:05d}",
-        "return_id": return_id,
-        "timestamp": ctx.clock.now().isoformat(),
-        "actor_id": actor_id,
-        "actor_name": actor_name,
-        "action": action,
-        "worksheet_id": worksheet_id,
-        "detail": detail,
-    }
-    ctx.store.collection(AUDIT_COLL).put(event)
+    with ctx.store.lock:
+        seq = ctx.ids.sequence("audit_seq", start=1)
+        event = {
+            "id": f"AUD-{seq:05d}",
+            "return_id": return_id,
+            "timestamp": ctx.clock.now().isoformat(),
+            "actor_id": actor_id,
+            "actor_name": actor_name,
+            "action": action,
+            "worksheet_id": worksheet_id,
+            "detail": detail,
+        }
+        ctx.store.collection(AUDIT_COLL).put(event)
     return event
 
 
@@ -566,24 +567,25 @@ def add_note(
         raise ValueError("Note text is required.")
     if len(clean) > 2000:
         raise ValueError("Note text exceeds maximum length of 2000.")
-    seq = ctx.ids.sequence("note_seq", start=1)
-    note = {
-        "id": f"NOTE-{seq:04d}",
-        "return_id": return_id,
-        "author_id": actor.id,
-        "author_name": actor.display_name,
-        "worksheet_id": worksheet_id,
-        "text": clean,
-        "created_at": ctx.clock.now().isoformat(),
-    }
-    ctx.store.collection(NOTES_COLL).put(note)
-    append_audit(
-        ctx,
-        return_id,
-        actor.id,
-        actor.display_name,
-        "note_added",
-        f"Added review note on {worksheet_id or 'return'}.",
-        worksheet_id=worksheet_id,
-    )
+    with ctx.store.lock:
+        seq = ctx.ids.sequence("note_seq", start=1)
+        note = {
+            "id": f"NOTE-{seq:04d}",
+            "return_id": return_id,
+            "author_id": actor.id,
+            "author_name": actor.display_name,
+            "worksheet_id": worksheet_id,
+            "text": clean,
+            "created_at": ctx.clock.now().isoformat(),
+        }
+        ctx.store.collection(NOTES_COLL).put(note)
+        append_audit(
+            ctx,
+            return_id,
+            actor.id,
+            actor.display_name,
+            "note_added",
+            f"Added review note on {worksheet_id or 'return'}.",
+            worksheet_id=worksheet_id,
+        )
     return note

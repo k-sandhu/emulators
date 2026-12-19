@@ -111,7 +111,7 @@ def _extract_field_text(data: bytes) -> str:
     if not data:
         return ""
     if data[0] != ORDER_SBA:
-        return _decode_ebcdic_field(data)
+        return _decode_ebcdic_field(data[:WIDTH])
 
     fields: list[tuple[int, int, bytes]] = []
     i = 0
@@ -135,11 +135,11 @@ def _extract_field_text(data: bytes) -> str:
 
     for row, col, raw in fields:
         if row == ROW and col == COL:
-            return _decode_ebcdic_field(raw)
+            return _decode_ebcdic_field(raw[:WIDTH])
     for row, col, raw in fields:
         if row == ROW and COL <= col < COL + WIDTH:
-            return _decode_ebcdic_field(raw)
-    return _decode_ebcdic_field(fields[0][2])
+            return _decode_ebcdic_field(raw[: COL + WIDTH - col])
+    return ""
 
 
 def encode(panel: Panel) -> bytes:

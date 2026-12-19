@@ -340,9 +340,10 @@ class Questrade(Provider):
                 args = {"client_id": prior.client_id, "user_id": prior.user_id, "scopes": prior.scopes}
                 access = ctx.tokens.issue_access(**args, ttl=timedelta(minutes=30))
                 new = ctx.tokens.issue_refresh(**args, ttl=timedelta(days=7))
+            login_host = req.headers.get("x-forwarded-host", req.headers["host"]).split(":")[0].lower()
             host = (
                 "api01.iq.practice.questrade.com"
-                if req.url.hostname == "practicelogin.questrade.com"
+                if login_host == "practicelogin.questrade.com"
                 else "api01.iq.questrade.com"
             )
             return {
@@ -366,8 +367,16 @@ class Questrade(Provider):
 
         @app.get("/v1/accounts")
         async def accounts(req: Request) -> Record:
-            rows = ctx.store["accounts"].where(owner=_owner(ctx, req))
-            return {"accounts": [r["account"] for r in rows], "userId": rows[0]["userId"]}
+            owner = _owner(ctx, req)
+            rows = ctx.store["accounts"].where(owner=owner)
+            user_id = (
+                rows[0]["userId"]
+                if rows
+                else next(
+                    510000 + i for i, person in enumerate(ctx.world.active_employees) if person.id == owner
+                )
+            )
+            return {"accounts": [r["account"] for r in rows], "userId": user_id}
 
         @app.get("/v1/accounts/{number}/positions")
         async def positions(req: Request, number: str) -> Record:

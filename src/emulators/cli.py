@@ -95,6 +95,11 @@ def cmd_serve(args: argparse.Namespace) -> int:
     ports = [port for port in enabled.values() if port != 0]
     if any(port < 1 or port > 65535 for port in ports) or len(ports) != len(set(ports)):
         raise SystemExit("Use distinct TCP ports from 1 to 65535 or 0 for automatic assignment")
+    http_ports = {args.port, args.https_port}
+    if args.provider_ports:
+        http_ports.update(p.default_port for p in hub.providers.values())
+    if http_ports.intersection(ports):
+        raise SystemExit("Terminal ports must be distinct from the HTTP and HTTPS listeners")
 
     class Server(uvicorn.Server):
         @contextlib.contextmanager

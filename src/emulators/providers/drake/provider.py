@@ -93,17 +93,77 @@ def _check_not_locked(record: dict[str, Any]) -> None:
 
 
 def _check_version(record: dict[str, Any], payload: Any, request: Request) -> None:
-    expected: Any = None
-    if isinstance(payload, dict) and "expected_version" in payload:
-        expected = payload.get("expected_version")
-    elif "if-match" in request.headers:
-        expected = request.headers["if-match"].strip().strip('"')
-    if expected is not None and str(expected) != str(record["version"]):
-        raise c.drake_error(
-            409,
-            "version_conflict",
-            f"Return '{record['id']}' is at version {record['version']}, not {expected}.",
-        )
+    current = str(record["version"])
+    if isinstance(payload, dict) and payload.get("expected_version") is not None:
+        expected_body = payload.get("expected_version")
+        if str(expected_body) != current:
+            raise c.drake_error(
+                409,
+                "version_conflict",
+                f"Return '{record['id']}' is at version {record['version']}, not {expected_body}.",
+            )
+    if "if-match" in request.headers:
+        raw = request.headers["if-match"].strip()
+        if raw.startswith("W/"):
+            raw = raw[2:].strip()
+        expected_hdr = raw.strip('"')
+        if expected_hdr != current:
+            raise c.drake_error(
+                409,
+                "version_conflict",
+                f"Return '{record['id']}' is at version {record['version']}, not {expected_hdr}.",
+            )
+
+
+async def _optional_json_body(request: Request) -> dict[str, Any]:
+    raw = await request.body()
+    if not raw or not raw.strip():
+        return {}
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise c.drake_error(422, "validation_error", "Request body must be valid JSON.") from exc
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise c.drake_error(422, "validation_error", "Request body must be a JSON object.")
+    return data
+
+
+def _next_return_id(ctx: ProviderContext, tax_year: int) -> str:
+    """Allocate a monotonic return ID per tax year without reusing deleted IDs."""
+    seqs = ctx.store.meta.setdefault("return_seq_by_year", {})
+    key = str(tax_year)
+    prefix = f"DRK-{tax_year}-"
+    current = int(seqs.get(key, 0))
+    returns_coll = ctx.store.collection("returns")
+    for existing_id in returns_coll.ids():
+        if existing_id.startswith(prefix):
+            suffix = existing_id[len(prefix) :]
+            if suffix.isdigit():
+                current = max(current, int(suffix))
+    seq = current + 1
+    while f"{prefix}{seq:03d}" in returns_coll:
+        seq += 1
+    seqs[key] = seq
+    return f"{prefix}{seq:03d}"
+
+
+def _parse_item_id(payload: dict[str, Any], field_label: str) -> str | None:
+    if "id" not in payload or payload["id"] is None:
+        return None
+    raw = payload["id"]
+    if isinstance(raw, bool) or not isinstance(raw, (str, int)):
+        raise c.drake_error(422, "validation_error", f"{field_label} id must be a string.")
+    cleaned = str(raw).strip()
+    return cleaned or None
+
+
+def _fresh_prefixed_id(ctx: ProviderContext, prefix: str, taken: set[str]) -> str:
+    candidate = ctx.ids.prefixed(prefix, 8)
+    while candidate in taken:
+        candidate = ctx.ids.prefixed(prefix, 8)
+    return candidate
 
 
 def _clean_state(raw: Any, field_name: str) -> str:
@@ -175,10 +235,24 @@ def _validate_screen_2(ctx: ProviderContext, payload: Any) -> list[dict[str, Any
             "validation_error",
             "Screen 2 payload must be a list or an object containing 'dependents'.",
         )
-    cleaned: list[dict[str, Any]] = []
+    explicit_ids: list[str | None] = []
+    seen_ids: set[str] = set()
     for idx, item in enumerate(raw_items, start=1):
         if not isinstance(item, dict):
             raise c.drake_error(422, "validation_error", f"Dependent #{idx} must be an object.")
+        dep_id = _parse_item_id(item, f"Dependent #{idx}")
+        if dep_id is not None:
+            if dep_id in seen_ids:
+                raise c.drake_error(
+                    409,
+                    "duplicate_id",
+                    f"Duplicate dependent id '{dep_id}' on Screen 2.",
+                )
+            seen_ids.add(dep_id)
+        explicit_ids.append(dep_id)
+
+    cleaned: list[dict[str, Any]] = []
+    for idx, (item, explicit_id) in enumerate(zip(raw_items, explicit_ids, strict=True), start=1):
         raw_months = item.get("months_in_home", 12)
         if isinstance(raw_months, bool):
             raise c.drake_error(422, "validation_error", f"Dependent #{idx} months_in_home must be 0-12.")
@@ -190,10 +264,12 @@ def _validate_screen_2(ctx: ProviderContext, payload: Any) -> list[dict[str, Any
             ) from exc
         if months < 0 or months > 12:
             raise c.drake_error(422, "validation_error", f"Dependent #{idx} months_in_home must be 0-12.")
+        dep_id = explicit_id if explicit_id is not None else _fresh_prefixed_id(ctx, "dep", seen_ids)
+        seen_ids.add(dep_id)
         dob_field = f"dependents[{idx - 1}].date_of_birth"
         cleaned.append(
             {
-                "id": str(item.get("id") or ctx.ids.prefixed("dep", 8)),
+                "id": dep_id,
                 "first_name": str(item.get("first_name") or "").strip(),
                 "last_name": str(item.get("last_name") or "").strip(),
                 "ssn": str(item.get("ssn") or "").strip(),
@@ -206,9 +282,9 @@ def _validate_screen_2(ctx: ProviderContext, payload: Any) -> list[dict[str, Any
     return cleaned
 
 
-def _empty_w2(ctx: ProviderContext, payload: dict[str, Any]) -> dict[str, Any]:
+def _empty_w2(w2_id: str) -> dict[str, Any]:
     return {
-        "id": str(payload.get("id") or ctx.ids.prefixed("w2", 8)),
+        "id": w2_id,
         "employer_ein": "",
         "employer_name": "",
         "employer_street": "",
@@ -234,10 +310,23 @@ def _validate_single_w2(
     payload: Any,
     *,
     existing: dict[str, Any] | None = None,
+    existing_ids: set[str] | None = None,
+    resolved_id: str | None = None,
 ) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise c.drake_error(422, "validation_error", "W-2 record must be a JSON object.")
-    base = copy.deepcopy(existing) if existing is not None else _empty_w2(ctx, payload)
+    if existing is not None:
+        base = copy.deepcopy(existing)
+    else:
+        if resolved_id is not None:
+            w2_id = resolved_id
+        else:
+            explicit_id = _parse_item_id(payload, "W-2")
+            taken = existing_ids or set()
+            if explicit_id is not None and explicit_id in taken:
+                raise c.drake_error(409, "duplicate_id", f"Duplicate W-2 id '{explicit_id}'.")
+            w2_id = explicit_id if explicit_id is not None else _fresh_prefixed_id(ctx, "w2", taken)
+        base = _empty_w2(w2_id)
     for key in (
         "employer_ein",
         "employer_name",
@@ -277,7 +366,24 @@ def _validate_screen_w2(ctx: ProviderContext, payload: Any) -> list[dict[str, An
             "validation_error",
             "Screen W2 payload must be a list or an object containing 'w2s'.",
         )
-    return [_validate_single_w2(ctx, item) for item in raw_items]
+    explicit_ids: list[str | None] = []
+    seen_ids: set[str] = set()
+    for idx, item in enumerate(raw_items, start=1):
+        if not isinstance(item, dict):
+            raise c.drake_error(422, "validation_error", f"W-2 #{idx} must be a JSON object.")
+        w2_id = _parse_item_id(item, f"W-2 #{idx}")
+        if w2_id is not None:
+            if w2_id in seen_ids:
+                raise c.drake_error(409, "duplicate_id", f"Duplicate W-2 id '{w2_id}' on Screen W2.")
+            seen_ids.add(w2_id)
+        explicit_ids.append(w2_id)
+
+    cleaned: list[dict[str, Any]] = []
+    for item, explicit_id in zip(raw_items, explicit_ids, strict=True):
+        w2_id = explicit_id if explicit_id is not None else _fresh_prefixed_id(ctx, "w2", seen_ids)
+        seen_ids.add(w2_id)
+        cleaned.append(_validate_single_w2(ctx, item, resolved_id=w2_id))
+    return cleaned
 
 
 def _validate_screen_12(existing: dict[str, Any], payload: Any) -> dict[str, Any]:
@@ -507,29 +613,30 @@ class Drake(Provider):
             fs_filter = c.normalize_filing_status(filing_status) if filing_status else None
 
             items: list[dict[str, Any]] = []
-            for record in ctx.store.collection("returns"):
-                if not c.can_access_return(actor, record):
-                    continue
-                if status and record.get("status") != status:
-                    continue
-                if tax_year is not None and int(record.get("tax_year", 0)) != tax_year:
-                    continue
-                summary = _serialize_summary(record, base_url)
-                if fs_filter and summary["filing_status"] != fs_filter:
-                    continue
-                if needle:
-                    haystack = " ".join(
-                        [
-                            summary["id"],
-                            summary["taxpayer_name"],
-                            summary["ssn_last4"],
-                            summary["status"],
-                            str(summary["assigned_preparer_name"] or ""),
-                        ]
-                    ).lower()
-                    if needle not in haystack:
+            with ctx.store.lock:
+                for record in ctx.store.collection("returns"):
+                    if not c.can_access_return(actor, record):
                         continue
-                items.append(summary)
+                    if status and record.get("status") != status:
+                        continue
+                    if tax_year is not None and int(record.get("tax_year", 0)) != tax_year:
+                        continue
+                    summary = _serialize_summary(record, base_url)
+                    if fs_filter and summary["filing_status"] != fs_filter:
+                        continue
+                    if needle:
+                        haystack = " ".join(
+                            [
+                                summary["id"],
+                                summary["taxpayer_name"],
+                                summary["ssn_last4"],
+                                summary["status"],
+                                str(summary["assigned_preparer_name"] or ""),
+                            ]
+                        ).lower()
+                        if needle not in haystack:
+                            continue
+                    items.append(summary)
 
             return {
                 "count": len(items),
@@ -595,11 +702,7 @@ class Drake(Provider):
                 assigned_name = target.display_name
 
             with ctx.store.lock:
-                seq = len(ctx.store.collection("returns")) + 1
-                return_id = f"DRK-{tax_year}-{seq:03d}"
-                while return_id in ctx.store.collection("returns"):
-                    seq += 1
-                    return_id = f"DRK-{tax_year}-{seq:03d}"
+                return_id = _next_return_id(ctx, tax_year)
 
                 now_iso = ctx.clock.now().isoformat()
                 record: dict[str, Any] = {
@@ -680,57 +783,62 @@ class Drake(Provider):
                     f"Created simulated {tax_year} Form 1040 for {first_name} {last_name}.",
                 )
                 ctx.store.collection("returns").put(record)
+                detail = _serialize_detail(record, external_base(request))
 
-            return _serialize_detail(record, external_base(request))
+            return detail
 
         @app.get("/api/v1/returns/{return_id}")
         async def get_return(request: Request, return_id: str) -> dict[str, Any]:
             actor = c.authenticate(request, ctx)
-            record = _get_return_or_404(ctx, return_id)
-            c.require_return_access(actor, record)
-            return _serialize_detail(record, external_base(request))
+            with ctx.store.lock:
+                record = _get_return_or_404(ctx, return_id)
+                c.require_return_access(actor, record)
+                return _serialize_detail(record, external_base(request))
 
         @app.delete("/api/v1/returns/{return_id}", status_code=204)
         async def delete_return(request: Request, return_id: str) -> Response:
             actor = c.authenticate(request, ctx)
-            record = _get_return_or_404(ctx, return_id)
-            c.require_return_access(actor, record)
-            _check_not_locked(record)
+            payload = await _optional_json_body(request)
             with ctx.store.lock:
+                record = _get_return_or_404(ctx, return_id)
+                c.require_return_access(actor, record)
+                _check_version(record, payload, request)
+                _check_not_locked(record)
                 ctx.store.collection("returns").delete(return_id)
             return Response(status_code=204)
 
         @app.get("/api/v1/returns/{return_id}/screens/{screen_code}")
         async def get_screen(request: Request, return_id: str, screen_code: str) -> dict[str, Any]:
             actor = c.authenticate(request, ctx)
-            record = _get_return_or_404(ctx, return_id)
-            c.require_return_access(actor, record)
             canonical = c.canonical_screen_code(screen_code)
-            if canonical is None:
-                raise c.drake_error(404, "unknown_screen", f"Unknown Drake screen code '{screen_code}'.")
-            if canonical == "90":
-                data: Any = copy.deepcopy(record.get("calculation"))
-            elif canonical == "95":
-                data = calc.diagnostics_summary(record)
-            elif canonical == "99":
-                data = {
+            with ctx.store.lock:
+                record = _get_return_or_404(ctx, return_id)
+                c.require_return_access(actor, record)
+                if canonical is None:
+                    raise c.drake_error(404, "unknown_screen", f"Unknown Drake screen code '{screen_code}'.")
+                if canonical == "90":
+                    data: Any = copy.deepcopy(record.get("calculation"))
+                elif canonical == "95":
+                    data = calc.diagnostics_summary(record)
+                elif canonical == "99":
+                    data = {
+                        "status": record["status"],
+                        "dirty": bool(record["dirty"]),
+                        "review": copy.deepcopy(record["review"]),
+                        "diagnostics_summary": calc.diagnostics_summary(record),
+                        "transmission_enabled": False,
+                        "transmission_notice": "Local emulator only — IRS e-file transmission is disabled.",
+                    }
+                else:
+                    data = copy.deepcopy(record["screens"][canonical])
+                return {
+                    "return_id": record["id"],
+                    "screen_code": canonical,
+                    "version": record["version"],
                     "status": record["status"],
                     "dirty": bool(record["dirty"]),
-                    "review": copy.deepcopy(record["review"]),
-                    "diagnostics_summary": calc.diagnostics_summary(record),
-                    "transmission_enabled": False,
-                    "transmission_notice": "Local emulator only — IRS e-file transmission is disabled.",
+                    "data": data,
                 }
-            else:
-                data = copy.deepcopy(record["screens"][canonical])
-            return {
-                "return_id": record["id"],
-                "screen_code": canonical,
-                "version": record["version"],
-                "status": record["status"],
-                "dirty": bool(record["dirty"]),
-                "data": data,
-            }
 
         @app.put("/api/v1/returns/{return_id}/screens/{screen_code}")
         async def update_screen(
@@ -740,21 +848,20 @@ class Drake(Provider):
             payload: Any = Body(...),
         ) -> dict[str, Any]:
             actor = c.authenticate(request, ctx)
-            record = _get_return_or_404(ctx, return_id)
-            c.require_return_access(actor, record)
             canonical = c.canonical_screen_code(screen_code)
-            if canonical is None:
-                raise c.drake_error(404, "unknown_screen", f"Unknown Drake screen code '{screen_code}'.")
-            if canonical in ("90", "95", "99"):
-                raise c.drake_error(
-                    400,
-                    "screen_read_only",
-                    f"Screen '{canonical}' is computed/read-only. Use /calculate or /review-ready.",
-                )
-
             with ctx.store.lock:
-                _check_not_locked(record)
+                record = _get_return_or_404(ctx, return_id)
+                c.require_return_access(actor, record)
+                if canonical is None:
+                    raise c.drake_error(404, "unknown_screen", f"Unknown Drake screen code '{screen_code}'.")
+                if canonical in ("90", "95", "99"):
+                    raise c.drake_error(
+                        400,
+                        "screen_read_only",
+                        f"Screen '{canonical}' is computed/read-only. Use /calculate or /review-ready.",
+                    )
                 _check_version(record, payload, request)
+                _check_not_locked(record)
                 if canonical == "1":
                     record["screens"]["1"] = _validate_screen_1(record["screens"]["1"], payload)
                 elif canonical == "2":
@@ -773,16 +880,18 @@ class Drake(Provider):
                     f"screen.{canonical}.saved",
                     f"Saved Screen {canonical} data entry changes.",
                 )
+                detail = _serialize_detail(record, external_base(request))
 
-            return _serialize_detail(record, external_base(request))
+            return detail
 
         @app.get("/api/v1/returns/{return_id}/w2")
         async def list_w2(request: Request, return_id: str) -> dict[str, Any]:
             actor = c.authenticate(request, ctx)
-            record = _get_return_or_404(ctx, return_id)
-            c.require_return_access(actor, record)
-            w2s = copy.deepcopy(record["screens"]["W2"])
-            return {"return_id": record["id"], "count": len(w2s), "w2s": w2s}
+            with ctx.store.lock:
+                record = _get_return_or_404(ctx, return_id)
+                c.require_return_access(actor, record)
+                w2s = copy.deepcopy(record["screens"]["W2"])
+                return {"return_id": record["id"], "count": len(w2s), "w2s": w2s}
 
         @app.post("/api/v1/returns/{return_id}/w2", status_code=201)
         async def add_w2(
@@ -791,12 +900,13 @@ class Drake(Provider):
             payload: dict[str, Any] = Body(...),
         ) -> dict[str, Any]:
             actor = c.authenticate(request, ctx)
-            record = _get_return_or_404(ctx, return_id)
-            c.require_return_access(actor, record)
             with ctx.store.lock:
-                _check_not_locked(record)
+                record = _get_return_or_404(ctx, return_id)
+                c.require_return_access(actor, record)
                 _check_version(record, payload, request)
-                w2 = _validate_single_w2(ctx, payload)
+                _check_not_locked(record)
+                existing_ids = {item["id"] for item in record["screens"]["W2"]}
+                w2 = _validate_single_w2(ctx, payload, existing_ids=existing_ids)
                 record["screens"]["W2"].append(w2)
                 _mark_modified(
                     ctx,
@@ -805,10 +915,9 @@ class Drake(Provider):
                     "w2.added",
                     f"Added Form W-2 ({w2['employer_name'] or w2['id']}).",
                 )
-            return {
-                "w2": copy.deepcopy(w2),
-                "return": _serialize_detail(record, external_base(request)),
-            }
+                w2_out = copy.deepcopy(w2)
+                detail = _serialize_detail(record, external_base(request))
+            return {"w2": w2_out, "return": detail}
 
         @app.put("/api/v1/returns/{return_id}/w2/{w2_id}")
         async def update_w2(
@@ -818,11 +927,11 @@ class Drake(Provider):
             payload: dict[str, Any] = Body(...),
         ) -> dict[str, Any]:
             actor = c.authenticate(request, ctx)
-            record = _get_return_or_404(ctx, return_id)
-            c.require_return_access(actor, record)
             with ctx.store.lock:
-                _check_not_locked(record)
+                record = _get_return_or_404(ctx, return_id)
+                c.require_return_access(actor, record)
                 _check_version(record, payload, request)
+                _check_not_locked(record)
                 w2s = record["screens"]["W2"]
                 idx = next((i for i, item in enumerate(w2s) if item["id"] == w2_id), None)
                 if idx is None:
@@ -839,17 +948,18 @@ class Drake(Provider):
                     "w2.updated",
                     f"Updated Form W-2 '{w2_id}' ({updated['employer_name']}).",
                 )
-            return {
-                "w2": copy.deepcopy(updated),
-                "return": _serialize_detail(record, external_base(request)),
-            }
+                w2_out = copy.deepcopy(updated)
+                detail = _serialize_detail(record, external_base(request))
+            return {"w2": w2_out, "return": detail}
 
         @app.delete("/api/v1/returns/{return_id}/w2/{w2_id}")
         async def delete_w2(request: Request, return_id: str, w2_id: str) -> dict[str, Any]:
             actor = c.authenticate(request, ctx)
-            record = _get_return_or_404(ctx, return_id)
-            c.require_return_access(actor, record)
+            payload = await _optional_json_body(request)
             with ctx.store.lock:
+                record = _get_return_or_404(ctx, return_id)
+                c.require_return_access(actor, record)
+                _check_version(record, payload, request)
                 _check_not_locked(record)
                 w2s = record["screens"]["W2"]
                 idx = next((i for i, item in enumerate(w2s) if item["id"] == w2_id), None)
@@ -865,39 +975,46 @@ class Drake(Provider):
                     "w2.deleted",
                     f"Removed Form W-2 '{w2_id}' ({removed.get('employer_name', '')}).",
                 )
-            return {
-                "deleted": w2_id,
-                "return": _serialize_detail(record, external_base(request)),
-            }
+                detail = _serialize_detail(record, external_base(request))
+            return {"deleted": w2_id, "return": detail}
 
         @app.post("/api/v1/returns/{return_id}/calculate")
         async def calculate_return(request: Request, return_id: str) -> dict[str, Any]:
             actor = c.authenticate(request, ctx)
-            record = _get_return_or_404(ctx, return_id)
-            c.require_return_access(actor, record)
+            payload = await _optional_json_body(request)
             with ctx.store.lock:
+                record = _get_return_or_404(ctx, return_id)
+                c.require_return_access(actor, record)
+                _check_version(record, payload, request)
+                _check_not_locked(record)
                 _run_calculate(ctx, record, actor)
-            return _serialize_detail(record, external_base(request))
+                detail = _serialize_detail(record, external_base(request))
+            return detail
 
         @app.get("/api/v1/returns/{return_id}/diagnostics")
         async def get_diagnostics(request: Request, return_id: str) -> dict[str, Any]:
             actor = c.authenticate(request, ctx)
-            record = _get_return_or_404(ctx, return_id)
-            c.require_return_access(actor, record)
-            return calc.diagnostics_summary(record)
+            with ctx.store.lock:
+                record = _get_return_or_404(ctx, return_id)
+                c.require_return_access(actor, record)
+                return copy.deepcopy(calc.diagnostics_summary(record))
 
         @app.post("/api/v1/returns/{return_id}/review-ready")
-        async def mark_review_ready(
-            request: Request,
-            return_id: str,
-            payload: dict[str, Any] = Body(default={}),
-        ) -> dict[str, Any]:
+        async def mark_review_ready(request: Request, return_id: str) -> dict[str, Any]:
             actor = c.authenticate(request, ctx)
-            record = _get_return_or_404(ctx, return_id)
-            c.require_return_access(actor, record)
-            notes = str((payload or {}).get("notes") or (payload or {}).get("reviewer_notes") or "").strip()
+            payload = await _optional_json_body(request)
+            notes = str(payload.get("notes") or payload.get("reviewer_notes") or "").strip()
 
             with ctx.store.lock:
+                record = _get_return_or_404(ctx, return_id)
+                c.require_return_access(actor, record)
+                _check_version(record, payload, request)
+                if record.get("status") == "review_ready":
+                    raise c.drake_error(
+                        409,
+                        "already_review_ready",
+                        f"Return '{record['id']}' is already marked Review Ready.",
+                    )
                 if record.get("dirty"):
                     raise c.drake_error(
                         422,
@@ -930,26 +1047,32 @@ class Drake(Provider):
                     "return.review_ready",
                     "Marked simulated Form 1040 as Review Ready (local workflow only; no filing).",
                 )
-            return _serialize_detail(record, external_base(request))
+                detail = _serialize_detail(record, external_base(request))
+            return detail
 
         @app.post("/api/v1/returns/{return_id}/reopen")
-        async def reopen_return(
-            request: Request,
-            return_id: str,
-            payload: dict[str, Any] = Body(default={}),
-        ) -> dict[str, Any]:
+        async def reopen_return(request: Request, return_id: str) -> dict[str, Any]:
             actor = c.authenticate(request, ctx)
-            record = _get_return_or_404(ctx, return_id)
-            c.require_return_access(actor, record)
-            reason = str((payload or {}).get("reason") or "Reopened for preparer edits.").strip()
+            payload = await _optional_json_body(request)
+            reason = str(payload.get("reason") or "Reopened for preparer edits.").strip()
             with ctx.store.lock:
+                record = _get_return_or_404(ctx, return_id)
+                c.require_return_access(actor, record)
+                _check_version(record, payload, request)
+                if record.get("status") == "in_progress":
+                    raise c.drake_error(
+                        409,
+                        "already_in_progress",
+                        f"Return '{record['id']}' is already in progress.",
+                    )
                 now_iso = ctx.clock.now().isoformat()
                 record["status"] = "in_progress"
                 record["review"]["ready"] = False
                 record["updated_at"] = now_iso
                 record["version"] = int(record["version"]) + 1
                 c.append_audit(ctx, record, actor, "return.reopened", reason)
-            return _serialize_detail(record, external_base(request))
+                detail = _serialize_detail(record, external_base(request))
+            return detail
 
 
 PROVIDER = Drake()
@@ -967,7 +1090,6 @@ def _calculate_return_action(ctx: ProviderContext, payload: dict[str, Any]) -> d
     return_id = str(payload.get("return_id") or "")
     if not return_id:
         raise c.drake_error(422, "validation_error", "return_id is required.")
-    record = _get_return_or_404(ctx, return_id)
     actor = c.Actor(
         user_id=None,
         display_name="Emulator Control Plane",
@@ -978,8 +1100,10 @@ def _calculate_return_action(ctx: ProviderContext, payload: dict[str, Any]) -> d
         app_only=True,
     )
     with ctx.store.lock:
+        record = _get_return_or_404(ctx, return_id)
+        _check_not_locked(record)
         _run_calculate(ctx, record, actor)
-    return copy.deepcopy(record)
+        return copy.deepcopy(record)
 
 
 @PROVIDER.action("mark_review_ready")
@@ -988,7 +1112,6 @@ def _mark_review_ready_action(ctx: ProviderContext, payload: dict[str, Any]) -> 
     return_id = str(payload.get("return_id") or "")
     if not return_id:
         raise c.drake_error(422, "validation_error", "return_id is required.")
-    record = _get_return_or_404(ctx, return_id)
     actor = c.Actor(
         user_id=None,
         display_name="Emulator Control Plane",
@@ -999,6 +1122,13 @@ def _mark_review_ready_action(ctx: ProviderContext, payload: dict[str, Any]) -> 
         app_only=True,
     )
     with ctx.store.lock:
+        record = _get_return_or_404(ctx, return_id)
+        if record.get("status") == "review_ready":
+            raise c.drake_error(
+                409,
+                "already_review_ready",
+                f"Return '{record['id']}' is already marked Review Ready.",
+            )
         _run_calculate(ctx, record, actor)
         blocking = [d for d in record.get("diagnostics") or [] if d.get("blocking")]
         if blocking:
@@ -1020,4 +1150,4 @@ def _mark_review_ready_action(ctx: ProviderContext, payload: dict[str, Any]) -> 
         record["updated_at"] = now_iso
         record["version"] = int(record["version"]) + 1
         c.append_audit(ctx, record, actor, "return.review_ready", "Marked Review Ready via action.")
-    return copy.deepcopy(record)
+        return copy.deepcopy(record)

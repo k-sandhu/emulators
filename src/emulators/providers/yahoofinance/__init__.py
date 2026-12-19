@@ -152,8 +152,11 @@ def _parse_epoch(raw: str | None, name: str, *, timeseries: bool = False) -> int
     if raw is None or raw == "":
         return None
     try:
-        return int(float(raw))
-    except ValueError as exc:
+        val = float(raw)
+        if not math.isfinite(val):
+            raise ValueError("non-finite epoch")
+        return int(val)
+    except (ValueError, OverflowError) as exc:
         err = _timeseries_error if timeseries else _chart_error
         raise err(400, "Bad Request", f"Invalid {name} timestamp '{raw}'.") from exc
 
@@ -317,7 +320,10 @@ def _aggregate_bars(daily: list[dict[str, Any]], interval: str) -> list[dict[str
     return [
         {
             "day": chunk[-1]["day"],
+            "start_day": chunk[0]["day"],
+            "end_day": chunk[-1]["day"],
             "ts": chunk[0]["ts"],
+            "end_ts": chunk[-1]["ts"],
             "open": chunk[0]["open"],
             "high": max(b["high"] for b in chunk),
             "low": min(b["low"] for b in chunk),
@@ -338,12 +344,13 @@ def _intraday_bars(
     tz_name = sec["exchangeTimezoneName"]
     is_index = sec["instrumentType"] == "INDEX"
     bars: list[dict[str, Any]] = []
-    slots = list(range(0, 390, step_minutes))
-    n_slots = len(slots)
 
     for day in days:
         daily = _daily_bar(sec, day, anchor_day)
-        session_start, _ = _session_bounds(day, tz_name)
+        session_start, session_end = _session_bounds(day, tz_name)
+        session_minutes = int((session_end - session_start).total_seconds() // 60)
+        slots = list(range(0, session_minutes, step_minutes))
+        n_slots = len(slots)
         day_open = daily["open"]
         day_close = daily["close"]
         day_vol = daily["volume"]
@@ -397,11 +404,15 @@ def _build_chart_response(
     is_intraday = interval in INTRADAY_MINUTES
     default_range = "1d" if is_intraday else "1mo"
 
+    if range_param and range_param not in VALID_RANGES:
+        msg = f"Invalid input - range={range_param} is not supported."
+        raise _chart_error(400, "Bad Request", msg)
+
     if period1 is not None or period2 is not None:
         _, anchor_close_dt = _session_bounds(anchor_day, tz_name)
         p2 = period2 if period2 is not None else int(anchor_close_dt.timestamp())
         if period1 is None:
-            rkey = range_param if range_param in VALID_RANGES else default_range
+            rkey = range_param or default_range
             default_start = _range_start_day(rkey, anchor_day, first_trade_day)
             p1 = _bar_ts(default_start, tz_name)
         else:
@@ -413,9 +424,6 @@ def _build_chart_response(
         effective_range = range_param or ""
     else:
         effective_range = range_param or default_range
-        if effective_range not in VALID_RANGES:
-            msg = f"Invalid input - range={effective_range} is not supported."
-            raise _chart_error(400, "Bad Request", msg)
         start_day = max(first_trade_day, _range_start_day(effective_range, anchor_day, first_trade_day))
         end_day = anchor_day
         p1 = None
@@ -453,7 +461,8 @@ def _build_chart_response(
 
     chart_prev_close = prev_bar["close"]
     if bars:
-        first_bar_prev = bars[0]["day"] - timedelta(days=1)
+        first_bar_day = bars[0].get("start_day", bars[0]["day"])
+        first_bar_prev = first_bar_day - timedelta(days=1)
         while first_bar_prev.weekday() >= 5:
             first_bar_prev -= timedelta(days=1)
         chart_prev_close = _daily_bar(sec, first_bar_prev, anchor_day)["close"]
@@ -532,7 +541,13 @@ def _build_chart_response(
         wanted = {tok.strip().lower() for tok in re.split(r"[,|]", events_param) if tok.strip()}
         want_div = bool(wanted & {"div", "dividend", "dividends", "history"})
         want_split = bool(wanted & {"split", "splits", "history"})
-        min_ts, max_ts = (bars[0]["ts"], bars[-1]["ts"]) if bars else (0, -1)
+        if bars:
+            min_ts = bars[0]["ts"]
+            max_ts = bars[-1].get("end_ts", bars[-1]["ts"])
+            if p2 is not None:
+                max_ts = min(max_ts, p2)
+        else:
+            min_ts, max_ts = 0, -1
         events_obj: Record = {}
         if want_div and dividends:
             div_map: Record = {}

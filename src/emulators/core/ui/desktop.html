@@ -59,6 +59,7 @@
   </main>
   <script>
     const enabled = __PROVIDERS__;
+    if (new URLSearchParams(location.search).has('kiosk')) document.querySelector('header a:last-child').remove();
     const screens = [
       ['drake', 'Drake Tax', 'Individual returns, W-2 entry and diagnostics', '#2352a4',
        '<path d="M10 11h36M10 18h19M10 25h19M10 32h19M35 26l4 4 7-9"/>'],

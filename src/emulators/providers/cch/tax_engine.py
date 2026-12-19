@@ -7,12 +7,14 @@ used strictly for local workflow testing. No real IRS or state filing calculatio
 from __future__ import annotations
 
 import re
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 TWO_PLACES = Decimal("0.01")
 ZERO = Decimal("0.00")
 HUNDRED = Decimal("100.00")
+MAX_FIELD_AMOUNT = Decimal("1000000000000000.00")
 
 # Synthetic EIN/TIN format enforced by diagnostics: 00-000XXXX (fictional reserved prefix).
 EIN_PATTERN = re.compile(r"^\d{2}-\d{7}$")
@@ -308,11 +310,26 @@ def to_decimal(value: Any, *, field: str = "value") -> Decimal:
         raise ValueError(f"Field '{field}' must be a valid decimal number.") from exc
     if not dec.is_finite():
         raise ValueError(f"Field '{field}' must be a finite number.")
-    return dec.quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+    try:
+        quantized = dec.quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+    except InvalidOperation as exc:
+        raise ValueError(f"Field '{field}' exceeds the supported numeric magnitude.") from exc
+    return ZERO if quantized == ZERO else quantized
 
 
 def q2(value: Decimal) -> float:
-    return float(value.quantize(TWO_PLACES, rounding=ROUND_HALF_UP))
+    quantized = value.quantize(TWO_PLACES, rounding=ROUND_HALF_UP)
+    return 0.0 if quantized == ZERO else float(quantized)
+
+
+def _is_valid_iso_date(value: str) -> bool:
+    if not ISO_DATE_PATTERN.match(value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 def validate_worksheet_patch(worksheet_id: str, patch: dict[str, Any]) -> dict[str, Any]:
@@ -329,6 +346,10 @@ def validate_worksheet_patch(worksheet_id: str, patch: dict[str, Any]) -> dict[s
         ftype = fspec["type"]
         if ftype in ("currency", "percent"):
             dec = to_decimal(raw, field=key)
+            if abs(dec) > MAX_FIELD_AMOUNT:
+                raise ValueError(
+                    f"Field '{key}' exceeds the maximum supported magnitude ({MAX_FIELD_AMOUNT})."
+                )
             cleaned[key] = q2(dec)
         elif ftype == "boolean":
             if not isinstance(raw, bool):
@@ -482,7 +503,7 @@ def evaluate_diagnostics(record: dict[str, Any], summary: dict[str, Any]) -> lis
         )
 
     fye = str(general.get("fiscal_year_end") or "").strip()
-    if not ISO_DATE_PATTERN.match(fye):
+    if not _is_valid_iso_date(fye):
         add(
             "DIAG-103",
             "severe",

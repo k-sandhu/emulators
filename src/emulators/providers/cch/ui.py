@@ -762,6 +762,20 @@ _DESKTOP_HTML = r"""<!doctype html>
     padding: 5px 7px;
     border-radius: 2px;
   }
+  .modal-error {
+    padding: 6px 8px;
+    border: 1px solid var(--severe-bd);
+    background: var(--severe-bg);
+    color: var(--severe);
+    font-size: 11px;
+    border-radius: 2px;
+  }
+  .modal-error.warn {
+    border-color: var(--warn-bd);
+    background: var(--warn-bg);
+    color: var(--warn);
+  }
+  .modal-error.hidden { display: none; }
   .modal-foot {
     padding: 8px 12px;
     background: var(--pane-alt);
@@ -961,6 +975,7 @@ _DESKTOP_HTML = r"""<!doctype html>
       </select>
       <label for="reviewNotes">Reviewer Notes</label>
       <textarea id="reviewNotes" rows="4" placeholder="Enter review observations or clearance notes..."></textarea>
+      <div id="reviewError" class="modal-error hidden" role="alert" aria-live="polite"></div>
     </div>
     <div class="modal-foot">
       <button type="button" class="rb-btn" id="reviewCancel">Cancel</button>
@@ -988,6 +1003,7 @@ _DESKTOP_HTML = r"""<!doctype html>
         <option value="1065">1065 (Partnership Pass-Through Proxy)</option>
         <option value="1040">1040 (Individual Proxy)</option>
       </select>
+      <div id="newReturnError" class="modal-error hidden" role="alert" aria-live="polite"></div>
     </div>
     <div class="modal-foot">
       <button type="button" class="rb-btn" id="newReturnCancel">Cancel</button>
@@ -1018,6 +1034,13 @@ _DESKTOP_HTML = r"""<!doctype html>
   let activeNotes = [];
   let activeAudit = [];
   let focusFieldPending = null;
+  let sessionEpoch = 0;
+  let managerReqSeq = 0;
+  let returnReqSeq = 0;
+  let activeAbortController = null;
+  let managerAbortController = null;
+  let returnAbortController = null;
+  let searchTimer = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -1070,13 +1093,85 @@ _DESKTOP_HTML = r"""<!doctype html>
     $("banner").className = "banner hidden";
   }
 
-  async function mintToken(userId) {
-    const resp = await fetch("./_emulator/tokens", {
+  function showModalError(id, message, kind) {
+    const node = $(id);
+    node.textContent = message;
+    node.className = "modal-error" + (kind === "warn" ? " warn" : "");
+  }
+
+  function hideModalError(id) {
+    const node = $(id);
+    node.textContent = "";
+    node.className = "modal-error hidden";
+  }
+
+  function closeReview() {
+    $("reviewModal").classList.add("hidden");
+    hideModalError("reviewError");
+  }
+
+  function closeNr() {
+    $("newReturnModal").classList.add("hidden");
+    hideModalError("newReturnError");
+  }
+
+  function staleError() {
+    const err = new Error("Request superseded.");
+    err.isStale = true;
+    return err;
+  }
+
+  function isAbortError(err) {
+    return !!(err && (err.name === "AbortError" || err.isStale));
+  }
+
+  function abortPendingRequests() {
+    if (activeAbortController) {
+      activeAbortController.abort();
+      activeAbortController = null;
+    }
+    if (managerAbortController) {
+      managerAbortController.abort();
+      managerAbortController = null;
+    }
+    if (returnAbortController) {
+      returnAbortController.abort();
+      returnAbortController = null;
+    }
+  }
+
+  function confirmDiscardUnsaved(actionLabel) {
+    if (dirtyFields.size === 0) return true;
+    const count = dirtyFields.size;
+    const label = actionLabel || "continue";
+    const ok = window.confirm(
+      "You have " + count + " unsaved worksheet edit" + (count === 1 ? "" : "s")
+      + ". Discard unsaved changes and " + label + "?"
+    );
+    if (!ok) {
+      showBanner(
+        "warn",
+        "Action cancelled to preserve " + count + " unsaved worksheet edit"
+        + (count === 1 ? "" : "s") + ". Save Worksheet (Ctrl+S) first."
+      );
+    }
+    return ok;
+  }
+
+  async function mintToken(userId, opts) {
+    const o = opts || {};
+    const epoch = o.epoch !== undefined ? o.epoch : sessionEpoch;
+    if (epoch !== sessionEpoch) throw staleError();
+    const fetchOpts = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ user: userId }),
-    });
+    };
+    if (o.signal) fetchOpts.signal = o.signal;
+    const resp = await fetch("./_emulator/tokens", fetchOpts);
+    if (epoch !== sessionEpoch) throw staleError();
     const data = await resp.json().catch(() => ({}));
+    if (epoch !== sessionEpoch) throw staleError();
     if (!resp.ok) {
       throw new Error((data.error && data.error.message) || "Failed to authenticate user.");
     }
@@ -1084,18 +1179,25 @@ _DESKTOP_HTML = r"""<!doctype html>
     currentUserId = userId;
   }
 
-  async function api(method, relPath, body) {
+  async function api(method, relPath, body, opts) {
+    const o = opts || {};
+    const reqEpoch = o.epoch !== undefined ? o.epoch : sessionEpoch;
+    if (reqEpoch !== sessionEpoch) throw staleError();
     if (!bearerToken) {
-      await mintToken(currentUserId);
+      await mintToken(currentUserId, { epoch: reqEpoch, signal: o.signal });
+      if (reqEpoch !== sessionEpoch) throw staleError();
     }
     const headers = { Authorization: "Bearer " + bearerToken };
-    const opts = { method, headers };
+    const fetchOpts = { method, headers };
+    if (o.signal) fetchOpts.signal = o.signal;
     if (body !== undefined) {
       headers["Content-Type"] = "application/json";
-      opts.body = JSON.stringify(body);
+      fetchOpts.body = JSON.stringify(body);
     }
-    const resp = await fetch("./" + relPath.replace(/^\.?\//, ""), opts);
+    const resp = await fetch("./" + relPath.replace(/^\.?\//, ""), fetchOpts);
+    if (reqEpoch !== sessionEpoch) throw staleError();
     const data = await resp.json().catch(() => ({}));
+    if (reqEpoch !== sessionEpoch) throw staleError();
     if (!resp.ok) {
       const err = new Error((data.error && data.error.message) || ("HTTP " + resp.status));
       err.status = resp.status;
@@ -1147,7 +1249,14 @@ _DESKTOP_HTML = r"""<!doctype html>
     updateRibbonState();
   }
 
-  async function loadManager() {
+  async function loadManager(opts) {
+    const o = opts || {};
+    const epoch = o.epoch !== undefined ? o.epoch : sessionEpoch;
+    if (epoch !== sessionEpoch) return false;
+    if (managerAbortController) managerAbortController.abort();
+    const controller = new AbortController();
+    managerAbortController = controller;
+    const reqSeq = ++managerReqSeq;
     const params = new URLSearchParams();
     const yr = $("filterYear").value;
     const form = $("filterForm").value;
@@ -1159,12 +1268,24 @@ _DESKTOP_HTML = r"""<!doctype html>
     if (q) params.set("search", q);
     if ($("filterErrors").checked) params.set("only_errors", "true");
     const qs = params.toString();
-    const res = await api("GET", "api/v1/returns" + (qs ? "?" + qs : ""));
-    returnsList = res.items || [];
-    sortReturns();
-    renderManagerKpis();
-    renderManagerTable();
-    updateRibbonState();
+    try {
+      const res = await api("GET", "api/v1/returns" + (qs ? "?" + qs : ""), undefined, {
+        epoch,
+        signal: controller.signal,
+      });
+      if (epoch !== sessionEpoch || reqSeq !== managerReqSeq) return false;
+      returnsList = res.items || [];
+      sortReturns();
+      renderManagerKpis();
+      renderManagerTable();
+      updateRibbonState();
+      return true;
+    } catch (err) {
+      if (isAbortError(err) || epoch !== sessionEpoch || reqSeq !== managerReqSeq) return false;
+      throw err;
+    } finally {
+      if (managerAbortController === controller) managerAbortController = null;
+    }
   }
 
   function sortReturns() {
@@ -1242,13 +1363,40 @@ _DESKTOP_HTML = r"""<!doctype html>
     });
   }
 
-  async function openReturn(returnId, keepWorksheet) {
+  async function refreshNotesAndAudit(returnId, opts) {
+    const o = opts || {};
+    const epoch = o.epoch !== undefined ? o.epoch : sessionEpoch;
+    if (epoch !== sessionEpoch || !activeReturn || activeReturn.id !== returnId) return false;
+    const [notesRes, auditRes] = await Promise.all([
+      api("GET", "api/v1/returns/" + encodeURIComponent(returnId) + "/notes", undefined, { epoch }),
+      api("GET", "api/v1/returns/" + encodeURIComponent(returnId) + "/audit", undefined, { epoch }),
+    ]);
+    if (epoch !== sessionEpoch || !activeReturn || activeReturn.id !== returnId) return false;
+    activeNotes = notesRes.items || [];
+    activeAudit = auditRes.items || [];
+    renderDrawer();
+    return true;
+  }
+
+  async function openReturn(returnId, keepWorksheet, opts) {
+    const o = opts || {};
+    const epoch = o.epoch !== undefined ? o.epoch : sessionEpoch;
+    if (epoch !== sessionEpoch) return false;
+    if (!o.force && !confirmDiscardUnsaved(activeReturn && activeReturn.id === returnId ? "refresh this return" : "open another return")) {
+      return false;
+    }
+    if (returnAbortController) returnAbortController.abort();
+    const controller = new AbortController();
+    returnAbortController = controller;
+    const reqSeq = ++returnReqSeq;
+    const signal = controller.signal;
     try {
       const [ret, notesRes, auditRes] = await Promise.all([
-        api("GET", "api/v1/returns/" + encodeURIComponent(returnId)),
-        api("GET", "api/v1/returns/" + encodeURIComponent(returnId) + "/notes"),
-        api("GET", "api/v1/returns/" + encodeURIComponent(returnId) + "/audit"),
+        api("GET", "api/v1/returns/" + encodeURIComponent(returnId), undefined, { epoch, signal }),
+        api("GET", "api/v1/returns/" + encodeURIComponent(returnId) + "/notes", undefined, { epoch, signal }),
+        api("GET", "api/v1/returns/" + encodeURIComponent(returnId) + "/audit", undefined, { epoch, signal }),
       ]);
+      if (epoch !== sessionEpoch || reqSeq !== returnReqSeq) return false;
       activeReturn = ret;
       activeNotes = notesRes.items || [];
       activeAudit = auditRes.items || [];
@@ -1259,8 +1407,13 @@ _DESKTOP_HTML = r"""<!doctype html>
       renderReturnWorkbench();
       switchTab("return");
       hideBanner();
+      return true;
     } catch (err) {
+      if (isAbortError(err) || epoch !== sessionEpoch || reqSeq !== returnReqSeq) return false;
       showBanner("error", err.message);
+      return false;
+    } finally {
+      if (returnAbortController === controller) returnAbortController = null;
     }
   }
 
@@ -1352,9 +1505,8 @@ _DESKTOP_HTML = r"""<!doctype html>
   }
 
   function selectWorksheet(wsId) {
-    if (dirtyFields.size > 0 && wsId !== activeWorksheetId) {
-      showBanner("warn", "Switched worksheet — unsaved edits on previous worksheet were discarded.");
-    }
+    if (wsId === activeWorksheetId) return;
+    if (!confirmDiscardUnsaved("switch worksheets")) return;
     activeWorksheetId = wsId;
     loadDraftFromActive();
     renderTree();
@@ -1535,17 +1687,25 @@ _DESKTOP_HTML = r"""<!doctype html>
       );
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
+        if (!activeReturn) return;
         const text = noteInput.value.trim();
         if (!text) return;
+        const epoch = sessionEpoch;
+        const retId = activeReturn.id;
+        const wsId = activeWorksheetId;
         try {
-          await api("POST", "api/v1/returns/" + encodeURIComponent(activeReturn.id) + "/notes", {
+          await api("POST", "api/v1/returns/" + encodeURIComponent(retId) + "/notes", {
             text,
-            worksheet_id: activeWorksheetId,
-          });
+            worksheet_id: wsId,
+          }, { epoch });
+          if (epoch !== sessionEpoch || !activeReturn || activeReturn.id !== retId) return;
           noteInput.value = "";
-          await openReturn(activeReturn.id, true);
-          showBanner("ok", "Review note saved.");
+          const refreshed = await refreshNotesAndAudit(retId, { epoch });
+          if (refreshed && epoch === sessionEpoch) {
+            showBanner("ok", "Review note saved.");
+          }
         } catch (err) {
+          if (isAbortError(err) || epoch !== sessionEpoch) return;
           showBanner("error", err.message);
         }
       });
@@ -1600,6 +1760,18 @@ _DESKTOP_HTML = r"""<!doctype html>
   }
 
   function jumpToDiagnostic(diag) {
+    if (!diag) return;
+    if (diag.worksheet_id === activeWorksheetId) {
+      if (diag.field) {
+        const target = document.getElementById("fld-" + diag.field);
+        if (target) {
+          target.focus();
+          target.scrollIntoView({ block: "center" });
+        }
+      }
+      return;
+    }
+    if (!confirmDiscardUnsaved("jump to diagnostic")) return;
     focusFieldPending = diag.field || null;
     activeWorksheetId = diag.worksheet_id;
     loadDraftFromActive();
@@ -1610,58 +1782,92 @@ _DESKTOP_HTML = r"""<!doctype html>
 
   async function saveWorksheet() {
     if (!activeReturn || dirtyFields.size === 0) return;
+    const epoch = sessionEpoch;
+    const retId = activeReturn.id;
+    const wsId = activeWorksheetId;
     const patch = { version: activeReturn.version, values: {} };
     for (const k of dirtyFields) patch.values[k] = draftValues[k];
     try {
       await api(
         "PUT",
-        "api/v1/returns/" + encodeURIComponent(activeReturn.id) + "/worksheets/" + encodeURIComponent(activeWorksheetId),
+        "api/v1/returns/" + encodeURIComponent(retId) + "/worksheets/" + encodeURIComponent(wsId),
         patch,
+        { epoch },
       );
-      await openReturn(activeReturn.id, true);
-      await loadManager();
-      showBanner("ok", "Worksheet " + activeWorksheetId + " saved and recalculated (v" + activeReturn.version + ").");
+      if (epoch !== sessionEpoch) return;
+      const reloaded = await openReturn(retId, true, { force: true, epoch });
+      await loadManager({ epoch });
+      if (reloaded && epoch === sessionEpoch && activeReturn) {
+        showBanner("ok", "Worksheet " + wsId + " saved and recalculated (v" + activeReturn.version + ").");
+      }
     } catch (err) {
+      if (isAbortError(err) || epoch !== sessionEpoch) return;
       showBanner("error", err.message);
     }
   }
 
   async function calcReturn() {
     if (!activeReturn) return;
+    if (!confirmDiscardUnsaved("recalculate")) return;
+    const epoch = sessionEpoch;
+    const retId = activeReturn.id;
     try {
-      const res = await api("POST", "api/v1/returns/" + encodeURIComponent(activeReturn.id) + "/calculate");
-      await openReturn(activeReturn.id, true);
-      showBanner("info", "Recalculated: Est. simulated tax " + fmtMoney(res.summary.total_simulated_tax)
-        + " · " + res.diagnostic_counts.severe + " severe, " + res.diagnostic_counts.warning + " warning.");
+      const res = await api(
+        "POST",
+        "api/v1/returns/" + encodeURIComponent(retId) + "/calculate",
+        undefined,
+        { epoch },
+      );
+      if (epoch !== sessionEpoch) return;
+      const reloaded = await openReturn(retId, true, { force: true, epoch });
+      if (reloaded && epoch === sessionEpoch) {
+        showBanner("info", "Recalculated: Est. simulated tax " + fmtMoney(res.summary.total_simulated_tax)
+          + " · " + res.diagnostic_counts.severe + " severe, " + res.diagnostic_counts.warning + " warning.");
+      }
     } catch (err) {
+      if (isAbortError(err) || epoch !== sessionEpoch) return;
       showBanner("error", err.message);
     }
   }
 
   async function submitReview() {
     if (!activeReturn) return;
+    if (!confirmDiscardUnsaved("submit for review")) return;
+    const epoch = sessionEpoch;
+    const retId = activeReturn.id;
     try {
-      await api("POST", "api/v1/returns/" + encodeURIComponent(activeReturn.id) + "/submit-review", {
+      await api("POST", "api/v1/returns/" + encodeURIComponent(retId) + "/submit-review", {
         version: activeReturn.version,
-      });
-      await openReturn(activeReturn.id, true);
-      await loadManager();
-      showBanner("ok", activeReturn.id + " submitted for review.");
+      }, { epoch });
+      if (epoch !== sessionEpoch) return;
+      const reloaded = await openReturn(retId, true, { force: true, epoch });
+      await loadManager({ epoch });
+      if (reloaded && epoch === sessionEpoch) {
+        showBanner("ok", retId + " submitted for review.");
+      }
     } catch (err) {
+      if (isAbortError(err) || epoch !== sessionEpoch) return;
       showBanner("error", err.message);
     }
   }
 
   async function markReady() {
     if (!activeReturn) return;
+    if (!confirmDiscardUnsaved("mark this return ready")) return;
+    const epoch = sessionEpoch;
+    const retId = activeReturn.id;
     try {
-      await api("POST", "api/v1/returns/" + encodeURIComponent(activeReturn.id) + "/mark-ready", {
+      await api("POST", "api/v1/returns/" + encodeURIComponent(retId) + "/mark-ready", {
         version: activeReturn.version,
-      });
-      await openReturn(activeReturn.id, true);
-      await loadManager();
-      showBanner("ok", activeReturn.id + " marked Ready for Filing (simulated only; no actual filing performed).");
+      }, { epoch });
+      if (epoch !== sessionEpoch) return;
+      const reloaded = await openReturn(retId, true, { force: true, epoch });
+      await loadManager({ epoch });
+      if (reloaded && epoch === sessionEpoch) {
+        showBanner("ok", retId + " marked Ready for Filing (simulated only; no actual filing performed).");
+      }
     } catch (err) {
+      if (isAbortError(err) || epoch !== sessionEpoch) return;
       const detail = err.details && err.details.length
         ? " [" + err.details.map((d) => d.code).join(", ") + "]"
         : "";
@@ -1674,61 +1880,122 @@ _DESKTOP_HTML = r"""<!doctype html>
 
   async function reopenReturn() {
     if (!activeReturn) return;
+    if (!confirmDiscardUnsaved("reopen this return")) return;
+    const epoch = sessionEpoch;
+    const retId = activeReturn.id;
     try {
-      await api("POST", "api/v1/returns/" + encodeURIComponent(activeReturn.id) + "/reopen", {
+      await api("POST", "api/v1/returns/" + encodeURIComponent(retId) + "/reopen", {
         version: activeReturn.version,
         reason: "Reopened from CCH desktop workbench.",
-      });
-      await openReturn(activeReturn.id, true);
-      await loadManager();
-      showBanner("info", activeReturn.id + " reopened to In Progress.");
+      }, { epoch });
+      if (epoch !== sessionEpoch) return;
+      const reloaded = await openReturn(retId, true, { force: true, epoch });
+      await loadManager({ epoch });
+      if (reloaded && epoch === sessionEpoch) {
+        showBanner("info", retId + " reopened to In Progress.");
+      }
     } catch (err) {
+      if (isAbortError(err) || epoch !== sessionEpoch) return;
       showBanner("error", err.message);
     }
   }
 
   async function resetDemo() {
+    if (!confirmDiscardUnsaved("reset the demo state")) return;
+    const resetEpoch = ++sessionEpoch;
+    const targetUser = currentUserId;
+    clearTimeout(searchTimer);
+    abortPendingRequests();
     try {
       const resp = await fetch("./_emulator/reset", { method: "POST" });
+      if (resetEpoch !== sessionEpoch) return;
       if (!resp.ok) throw new Error("Reset failed (HTTP " + resp.status + ").");
-      bearerToken = null;
-      activeReturn = null;
-      dirtyFields = new Set();
-      $("tabReturn").hidden = true;
-      await bootAs(currentUserId);
-      showBanner("ok", "Demo state reset to deterministic Halcyon seed.");
+      const ok = await bootAs(targetUser);
+      if (ok) {
+        showBanner("ok", "Demo state reset to deterministic Halcyon seed.");
+      }
     } catch (err) {
+      if (isAbortError(err) || resetEpoch !== sessionEpoch) return;
       showBanner("error", err.message);
     }
   }
 
   async function bootAs(userId) {
+    const epoch = ++sessionEpoch;
+    clearTimeout(searchTimer);
+    abortPendingRequests();
+    const controller = new AbortController();
+    activeAbortController = controller;
+    const signal = controller.signal;
+
+    bearerToken = null;
+    currentUser = null;
+    currentUserId = userId;
+    clients = [];
+    returnsList = [];
+    activeReturn = null;
+    activeNotes = [];
+    activeAudit = [];
+    draftValues = {};
+    dirtyFields = new Set();
+    closeReview();
+    $("reviewNotes").value = "";
+    closeNr();
+    $("tabReturn").hidden = true;
+    hideBanner();
+    $("userSwitch").value = userId;
+    switchTab("manager");
+    renderManagerKpis();
+    renderManagerTable();
+    updateRibbonState();
+
     try {
-      await mintToken(userId);
-      const me = await api("GET", "api/v1/me");
+      await mintToken(userId, { epoch, signal });
+      const me = await api("GET", "api/v1/me", undefined, { epoch, signal });
+      if (epoch !== sessionEpoch) return false;
       currentUser = me.user;
       $("userSwitch").value = userId;
       try {
-        const cli = await api("GET", "api/v1/clients");
+        const cli = await api("GET", "api/v1/clients", undefined, { epoch, signal });
+        if (epoch !== sessionEpoch) return false;
         clients = cli.items || [];
-      } catch (_err) {
+      } catch (cliErr) {
+        if (isAbortError(cliErr) || epoch !== sessionEpoch) return false;
         clients = [];
       }
-      activeReturn = null;
-      dirtyFields = new Set();
-      $("tabReturn").hidden = true;
-      switchTab("manager");
-      await loadManager();
+      const loaded = await loadManager({ epoch });
+      return loaded && epoch === sessionEpoch;
     } catch (err) {
+      if (isAbortError(err) || epoch !== sessionEpoch) return false;
       showBanner("error", err.message);
       returnsList = [];
       renderManagerKpis();
       renderManagerTable();
       updateRibbonState();
+      return false;
+    } finally {
+      if (activeAbortController === controller) activeAbortController = null;
     }
   }
 
+  function openReviewModal() {
+    if (!activeReturn) return;
+    if (dirtyFields.size > 0) {
+      const count = dirtyFields.size;
+      showModalError(
+        "reviewError",
+        "Unsaved worksheet edit" + (count === 1 ? "" : "s") + " (" + count
+        + ") present. Save Worksheet (Ctrl+S) first, or you will be asked to discard before submitting.",
+        "warn",
+      );
+    } else {
+      hideModalError("reviewError");
+    }
+    $("reviewModal").classList.remove("hidden");
+  }
+
   function openNewReturnModal() {
+    hideModalError("newReturnError");
     const sel = $("nrClient");
     sel.replaceChildren();
     for (const c of clients) {
@@ -1739,14 +2006,22 @@ _DESKTOP_HTML = r"""<!doctype html>
 
   // Wire UI controls
   $("bannerClose").addEventListener("click", hideBanner);
-  $("userSwitch").addEventListener("change", () => bootAs($("userSwitch").value));
+  $("userSwitch").addEventListener("change", () => {
+    const nextUser = $("userSwitch").value;
+    if (nextUser === currentUserId) return;
+    if (!confirmDiscardUnsaved("switch users")) {
+      $("userSwitch").value = currentUserId;
+      return;
+    }
+    bootAs(nextUser);
+  });
   $("btnManager").addEventListener("click", () => switchTab("manager"));
   $("tabManager").addEventListener("click", () => switchTab("manager"));
   $("tabReturn").addEventListener("click", () => { if (activeReturn) switchTab("return"); });
   $("btnSave").addEventListener("click", saveWorksheet);
   $("btnCalc").addEventListener("click", calcReturn);
   $("btnSubmitReview").addEventListener("click", submitReview);
-  $("btnReview").addEventListener("click", () => $("reviewModal").classList.remove("hidden"));
+  $("btnReview").addEventListener("click", openReviewModal);
   $("btnMarkReady").addEventListener("click", markReady);
   $("btnReopen").addEventListener("click", reopenReturn);
   $("btnDiagnostics").addEventListener("click", () => {
@@ -1771,12 +2046,15 @@ _DESKTOP_HTML = r"""<!doctype html>
 
   // Filters & sorting
   ["filterYear", "filterForm", "filterStatus", "filterErrors"].forEach((id) => {
-    $(id).addEventListener("change", () => loadManager().catch((e) => showBanner("error", e.message)));
+    $(id).addEventListener("change", () => loadManager().catch((e) => {
+      if (!isAbortError(e)) showBanner("error", e.message);
+    }));
   });
-  let searchTimer = null;
   $("filterSearch").addEventListener("input", () => {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => loadManager().catch((e) => showBanner("error", e.message)), 160);
+    searchTimer = setTimeout(() => loadManager().catch((e) => {
+      if (!isAbortError(e)) showBanner("error", e.message);
+    }), 160);
   });
   document.querySelectorAll("#managerTable thead th[data-sort]").forEach((th) => {
     th.addEventListener("click", () => {
@@ -1789,44 +2067,78 @@ _DESKTOP_HTML = r"""<!doctype html>
   });
 
   // Review modal
-  const closeReview = () => $("reviewModal").classList.add("hidden");
   $("reviewClose").addEventListener("click", closeReview);
   $("reviewCancel").addEventListener("click", closeReview);
   $("reviewConfirm").addEventListener("click", async () => {
-    closeReview();
     if (!activeReturn) return;
+    hideModalError("reviewError");
+    if (!confirmDiscardUnsaved("submit a review decision")) {
+      showModalError(
+        "reviewError",
+        "Unsaved worksheet edits were preserved. Save or discard them before submitting a review decision.",
+        "warn",
+      );
+      return;
+    }
+    const epoch = sessionEpoch;
+    const retId = activeReturn.id;
+    const btn = $("reviewConfirm");
+    btn.disabled = true;
     try {
-      await api("POST", "api/v1/returns/" + encodeURIComponent(activeReturn.id) + "/review", {
+      await api("POST", "api/v1/returns/" + encodeURIComponent(retId) + "/review", {
         decision: $("reviewDecision").value,
         notes: $("reviewNotes").value.trim(),
         version: activeReturn.version,
-      });
+      }, { epoch });
+      if (epoch !== sessionEpoch) return;
       $("reviewNotes").value = "";
-      await openReturn(activeReturn.id, true);
-      await loadManager();
-      showBanner("ok", "Reviewer decision recorded.");
+      closeReview();
+      const reloaded = await openReturn(retId, true, { force: true, epoch });
+      await loadManager({ epoch });
+      if (reloaded && epoch === sessionEpoch) {
+        showBanner("ok", "Reviewer decision recorded.");
+      }
     } catch (err) {
-      showBanner("error", err.message);
+      if (isAbortError(err) || epoch !== sessionEpoch) return;
+      if ($("reviewModal").classList.contains("hidden")) showBanner("error", err.message);
+      else showModalError("reviewError", err.message);
+    } finally {
+      btn.disabled = false;
     }
   });
 
   // New Return modal
-  const closeNr = () => $("newReturnModal").classList.add("hidden");
   $("newReturnClose").addEventListener("click", closeNr);
   $("newReturnCancel").addEventListener("click", closeNr);
   $("newReturnConfirm").addEventListener("click", async () => {
-    closeNr();
+    hideModalError("newReturnError");
+    const epoch = sessionEpoch;
+    const btn = $("newReturnConfirm");
+    btn.disabled = true;
     try {
       const created = await api("POST", "api/v1/returns", {
         client_id: $("nrClient").value,
         tax_year: Number($("nrYear").value),
         form_type: $("nrForm").value,
-      });
-      await loadManager();
-      await openReturn(created.id);
-      showBanner("ok", "Created simulated return " + created.id + ".");
+      }, { epoch });
+      if (epoch !== sessionEpoch) return;
+      closeNr();
+      await loadManager({ epoch });
+      if (epoch !== sessionEpoch) return;
+      if (dirtyFields.size > 0) {
+        showBanner("ok", "Created simulated return " + created.id + ". Current return stayed open to preserve unsaved edits.");
+      } else {
+        const opened = await openReturn(created.id, false, { force: true, epoch });
+        if (opened && epoch === sessionEpoch) {
+          showBanner("ok", "Created simulated return " + created.id + ".");
+        }
+      }
     } catch (err) {
-      showBanner("error", err.message);
+      if (isAbortError(err) || epoch !== sessionEpoch) return;
+      if ($("newReturnModal").classList.contains("hidden")) showBanner("error", err.message);
+      else showModalError("newReturnError", err.message);
+    } finally {
+      btn.disabled = false;
     }
   });
 

@@ -104,6 +104,27 @@ async def test_portfolio_credentials_stay_out_of_journal() -> None:
         assert all(entry["headers"][header] == "<redacted>" for header in keys)
 
 
+async def test_broker_grant_journal_and_empty_portfolio() -> None:
+    hub = EmulatorHub(providers=["questrade", "alpaca"], seed_mode="empty")
+    async with httpx.AsyncClient(transport=hub.async_transport()) as c:
+        await c.get(
+            "https://login.questrade.com/oauth2/token?grant_type=refresh_token&refresh_token=local-marker"
+        )
+        await c.post("https://login.questrade.com/oauth2/revoke", data={"token": "local-marker"})
+        await c.post(
+            "https://api.alpaca.markets/oauth/token",
+            data={"client_secret": "local-marker", "code": "local-marker"},
+        )
+        for name in ("alpaca", "questrade"):
+            entries = hub.context(name).journal.entries()
+            assert entries and "local-marker" not in json.dumps(entries)
+        token = hub.context("questrade").tokens.issue_access(client_id="empty", user_id="p001").token
+        response = await c.get(
+            "https://api01.iq.questrade.com/v1/accounts", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert response.json() == {"accounts": [], "userId": 510000}
+
+
 async def test_deribit_freshness_uses_controlled_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("EMULATORS_CRYPTOMARKETS_LIVE_QUOTES", "1")
     now = datetime(2026, 10, 17, 12, 15, tzinfo=UTC)

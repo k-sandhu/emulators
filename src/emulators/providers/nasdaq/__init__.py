@@ -83,6 +83,9 @@ OTHER_LISTED_HEADER = (
     "ACT Symbol|Security Name|Exchange|CQS Symbol|ETF|Round Lot Size|Test Issue|NASDAQ Symbol"
 )
 
+_MIN_QUERY_YEAR = 1900
+_MAX_QUERY_YEAR = 2100
+
 
 def _nasdaq_ok(data: Any, message: str | None = None) -> Record:
     return {
@@ -182,15 +185,33 @@ def _prev_month(year: int, month: int) -> tuple[int, int]:
 
 
 def _parse_iso_date(raw: str | None, param: str) -> date | None:
-    if not raw or raw.strip().lower() == "all":
+    if raw is None:
         return None
+    cleaned = raw.strip()
+    if not cleaned or cleaned.lower() == "all":
+        return None
+    if len(cleaned) != 10 or cleaned[4] != "-" or cleaned[7] != "-":
+        raise EmulatorError(
+            400,
+            _nasdaq_error_body(400, 1002, f"Invalid {param} parameter; expected YYYY-MM-DD."),
+        )
     try:
-        return date.fromisoformat(raw.strip())
+        parsed = date.fromisoformat(cleaned)
     except ValueError as exc:
         raise EmulatorError(
             400,
             _nasdaq_error_body(400, 1002, f"Invalid {param} parameter; expected YYYY-MM-DD."),
         ) from exc
+    if not _MIN_QUERY_YEAR <= parsed.year <= _MAX_QUERY_YEAR:
+        raise EmulatorError(
+            400,
+            _nasdaq_error_body(
+                400,
+                1002,
+                f"Parameter {param} must be between {_MIN_QUERY_YEAR}-01-01 and {_MAX_QUERY_YEAR}-12-31.",
+            ),
+        )
+    return parsed
 
 
 def _parse_int(raw: str | None, default: int, param: str, *, minimum: int = 0, maximum: int = 5000) -> int:
@@ -212,28 +233,40 @@ def _parse_int(raw: str | None, default: int, param: str, *, minimum: int = 0, m
 
 
 def _expirations(day: date, from_dt: date | None, to_dt: date | None) -> list[date]:
+    if day >= date.max:
+        return []
     days_to_fri = (4 - day.weekday()) % 7
-    next_fri = day + timedelta(days=days_to_fri if days_to_fri > 0 else 7)
+    next_fri_offset = days_to_fri if days_to_fri > 0 else 7
+    next_fri = day + timedelta(days=next_fri_offset) if (date.max - day).days >= next_fri_offset else None
     if from_dt is None and to_dt is None:
-        dates: set[date] = {next_fri}
+        dates: set[date] = {next_fri} if next_fri is not None else set()
         year, month = day.year, day.month
-        while len(dates) < 4:
+        while len(dates) < 4 and year <= date.max.year:
             candidate = _third_friday(year, month)
             if candidate > day:
                 dates.add(candidate)
             year, month = _next_month(year, month)
         return sorted(dates)
 
-    start = max(from_dt, day + timedelta(days=1)) if from_dt else day + timedelta(days=1)
-    end = to_dt if to_dt is not None else start + timedelta(days=365)
+    min_start = day + timedelta(days=1)
+    start = max(from_dt, min_start) if from_dt else min_start
+    if to_dt is not None:
+        end = to_dt
+    elif (date.max - start).days <= 365:
+        end = date.max
+    else:
+        end = start + timedelta(days=365)
     if end < start:
         return []
 
     found: set[date] = set()
-    for week in range(4):
-        wk_fri = next_fri + timedelta(days=7 * week)
-        if start <= wk_fri <= end:
-            found.add(wk_fri)
+    if next_fri is not None:
+        for week in range(4):
+            if (date.max - next_fri).days < 7 * week:
+                break
+            wk_fri = next_fri + timedelta(days=7 * week)
+            if start <= wk_fri <= end:
+                found.add(wk_fri)
 
     year, month = start.year, start.month
     while (year, month) <= (end.year, end.month) and len(found) < 24:
@@ -303,6 +336,29 @@ def _lookup_security(ctx: ProviderContext, raw_symbol: str) -> Record:
     return sec
 
 
+def _expiry_header_row(expiry: date) -> Record:
+    return {
+        "expirygroup": expiry.strftime("%B %d, %Y"),
+        "expiryDate": None,
+        "c_Last": None,
+        "c_Change": None,
+        "c_Bid": None,
+        "c_Ask": None,
+        "c_Volume": None,
+        "c_Openinterest": None,
+        "c_colour": False,
+        "strike": None,
+        "p_Last": None,
+        "p_Change": None,
+        "p_Bid": None,
+        "p_Ask": None,
+        "p_Volume": None,
+        "p_Openinterest": None,
+        "p_colour": False,
+        "drillDownURL": None,
+    }
+
+
 def _option_chain_payload(
     ctx: ProviderContext,
     sec: Record,
@@ -323,30 +379,8 @@ def _option_chain_payload(
     strikes = [center + Decimal("2.50") * k for k in range(-3, 4) if center + Decimal("2.50") * k > 0]
     base_vol = 0.22 + (int(stable_hash(symbol, "iv", length=4), 16) % 160) / 1000.0
 
-    rows: list[Record] = []
+    contracts: list[tuple[date, Record]] = []
     for expiry in expiries:
-        rows.append(
-            {
-                "expirygroup": expiry.strftime("%B %d, %Y"),
-                "expiryDate": None,
-                "c_Last": None,
-                "c_Change": None,
-                "c_Bid": None,
-                "c_Ask": None,
-                "c_Volume": None,
-                "c_Openinterest": None,
-                "c_colour": False,
-                "strike": None,
-                "p_Last": None,
-                "p_Change": None,
-                "p_Bid": None,
-                "p_Ask": None,
-                "p_Volume": None,
-                "p_Openinterest": None,
-                "p_colour": False,
-                "drillDownURL": None,
-            }
-        )
         years = max((expiry - day).days, 1) / 365.0
         for strike in strikes:
             strike_f = float(strike)
@@ -367,35 +401,47 @@ def _option_chain_payload(
 
             mills = int((strike * Decimal("1000")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
             occ_call = f"{symbol}{expiry.strftime('%y%m%d')}C{mills:08d}"
-            rows.append(
-                {
-                    "expirygroup": "",
-                    "expiryDate": expiry.strftime("%b %d"),
-                    "c_Last": f"{c_last:.2f}",
-                    "c_Change": f"{c_chg:.2f}",
-                    "c_Bid": f"{c_bid:.2f}",
-                    "c_Ask": f"{c_ask:.2f}",
-                    "c_Volume": str(c_vol),
-                    "c_Openinterest": str(c_oi),
-                    "c_colour": strike <= spot,
-                    "strike": f"{strike:.2f}",
-                    "p_Last": f"{p_last:.2f}",
-                    "p_Change": f"{p_chg:.2f}",
-                    "p_Bid": f"{p_bid:.2f}",
-                    "p_Ask": f"{p_ask:.2f}",
-                    "p_Volume": str(p_vol),
-                    "p_Openinterest": str(p_oi),
-                    "p_colour": strike >= spot,
-                    "drillDownURL": (
-                        f"/market-activity/stocks/{symbol.lower()}/option-chain/call-put-options/{occ_call}"
-                    ),
-                }
+            contracts.append(
+                (
+                    expiry,
+                    {
+                        "expirygroup": "",
+                        "expiryDate": expiry.strftime("%b %d"),
+                        "c_Last": f"{c_last:.2f}",
+                        "c_Change": f"{c_chg:.2f}",
+                        "c_Bid": f"{c_bid:.2f}",
+                        "c_Ask": f"{c_ask:.2f}",
+                        "c_Volume": str(c_vol),
+                        "c_Openinterest": str(c_oi),
+                        "c_colour": strike <= spot,
+                        "strike": f"{strike:.2f}",
+                        "p_Last": f"{p_last:.2f}",
+                        "p_Change": f"{p_chg:.2f}",
+                        "p_Bid": f"{p_bid:.2f}",
+                        "p_Ask": f"{p_ask:.2f}",
+                        "p_Volume": str(p_vol),
+                        "p_Openinterest": str(p_oi),
+                        "p_colour": strike >= spot,
+                        "drillDownURL": (
+                            f"/market-activity/stocks/{symbol.lower()}"
+                            f"/option-chain/call-put-options/{occ_call}"
+                        ),
+                    },
+                )
             )
 
-    paged = rows[offset : offset + limit]
+    paged_contracts = contracts[offset : offset + limit]
+    paged: list[Record] = []
+    active_expiry: date | None = None
+    for expiry, contract_row in paged_contracts:
+        if expiry != active_expiry:
+            paged.append(_expiry_header_row(expiry))
+            active_expiry = expiry
+        paged.append(contract_row)
+
     return _nasdaq_ok(
         {
-            "totalRecord": len(rows),
+            "totalRecord": len(contracts),
             "lastTrade": last_trade,
             "table": {
                 "asOf": None,
@@ -531,13 +577,19 @@ def _earnings_payload(ctx: ProviderContext, target_date: date) -> Record:
         seed = int(stable_hash(symbol, target_date.isoformat(), "earn", length=8), 16)
         q_eps = max(Decimal("0.15"), _money(m["eps"] / Decimal("4")))
         prior_eps = max(Decimal("0.10"), _money(q_eps * Decimal("0.92")))
-        try:
-            last_year = target_date.replace(year=target_date.year - 1)
-        except ValueError:
-            last_year = date(target_date.year - 1, 2, 28)
+        if target_date.year <= date.min.year:
+            last_year_rpt_dt = "N/A"
+        else:
+            prev_year = target_date.year - 1
+            last_year = (
+                date(prev_year, 2, 28)
+                if target_date.month == 2 and target_date.day == 29
+                else target_date.replace(year=prev_year)
+            )
+            last_year_rpt_dt = _roll_back_weekday(last_year).strftime("%m/%d/%Y")
         rows.append(
             {
-                "lastYearRptDt": _roll_back_weekday(last_year).strftime("%m/%d/%Y"),
+                "lastYearRptDt": last_year_rpt_dt,
                 "lastYearEPS": f"${prior_eps:.2f}",
                 "time": EARNINGS_TIMES[seed % len(EARNINGS_TIMES)],
                 "symbol": symbol,
@@ -762,7 +814,7 @@ def _screener_payload(
         )
 
     total = len(rows)
-    paged = rows[offset : offset + limit] if limit is not None else rows[offset:]
+    paged = rows[offset : offset + limit] if limit is not None and limit > 0 else rows[offset:]
     return _nasdaq_ok(
         {
             "asOf": as_of,
@@ -929,18 +981,19 @@ class Nasdaq(Provider):
             q = request.query_params
             download = q.get("download", "").lower() == "true"
             has_limit = q.get("limit") not in (None, "")
-            limit = (
+            parsed_limit = (
                 _parse_int(q.get("limit"), 25, "limit", minimum=0, maximum=5000)
                 if has_limit or not download
                 else None
             )
+            limit = None if parsed_limit == 0 else parsed_limit
             offset = _parse_int(q.get("offset"), 0, "offset", minimum=0, maximum=50000)
             return JSONResponse(
                 _screener_payload(
                     ctx,
-                    exchange=q.get("exchange"),
-                    sector=q.get("sector"),
-                    country=q.get("country"),
+                    exchange=(q.get("exchange") or "").strip() or None,
+                    sector=(q.get("sector") or "").strip() or None,
+                    country=(q.get("country") or "").strip() or None,
                     limit=limit,
                     offset=offset,
                 )

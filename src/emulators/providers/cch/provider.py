@@ -35,6 +35,8 @@ from emulators.providers.cch.tax_engine import (
     VALID_FORM_TYPES,
     WORKSHEET_BY_ID,
     WORKSHEET_TREE,
+    compute_summary,
+    evaluate_diagnostics,
     recompute_return,
     validate_worksheet_patch,
 )
@@ -73,6 +75,37 @@ def _check_version(record: dict[str, Any], expected: Any) -> None:
             "Conflict",
             f"Version mismatch for return '{record['id']}'. Expected {record['version']}, got {expected!r}.",
         )
+
+
+def _parse_if_match(request: Request) -> int | str | None:
+    raw = request.headers.get("if-match")
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    if cleaned == "*":
+        return None
+    if not cleaned:
+        return raw
+    if cleaned.startswith("W/"):
+        cleaned = cleaned[2:].strip()
+    if len(cleaned) >= 2 and cleaned[0] == '"' and cleaned[-1] == '"':
+        cleaned = cleaned[1:-1].strip()
+    try:
+        return int(cleaned)
+    except ValueError:
+        return raw
+
+
+def _check_request_version(
+    request: Request,
+    record: dict[str, Any],
+    payload: dict[str, Any] | None = None,
+) -> None:
+    if payload is not None and "version" in payload:
+        _check_version(record, payload.get("version"))
+    if_match = _parse_if_match(request)
+    if if_match is not None:
+        _check_version(record, if_match)
 
 
 def _require_editable_status(record: dict[str, Any]) -> None:
@@ -158,23 +191,27 @@ class CchProvider(Provider):
         @app.get("/api/v1/clients")
         async def list_clients(request: Request) -> dict[str, Any]:
             actor = require_actor(ctx, request)
-            all_returns = ctx.store.collection(RETURNS_COLL).values()
-            items = [
-                c
-                for c in ctx.store.collection(CLIENTS_COLL).values()
-                if can_view_client(actor, c["id"], all_returns)
-            ]
+            with ctx.store.lock:
+                all_returns = ctx.store.collection(RETURNS_COLL).values()
+                items = [
+                    c
+                    for c in ctx.store.collection(CLIENTS_COLL).values()
+                    if can_view_client(actor, c["id"], all_returns)
+                ]
             return {"items": items, "count": len(items), "simulated": True}
 
         @app.get("/api/v1/clients/{client_id}")
         async def get_client(request: Request, client_id: str) -> dict[str, Any]:
             actor = require_actor(ctx, request)
-            client = ctx.store.collection(CLIENTS_COLL).get(client_id)
-            if client is None:
-                raise cch_error(404, "NotFound", f"Client '{client_id}' was not found.")
-            all_returns = ctx.store.collection(RETURNS_COLL).values()
-            if not can_view_client(actor, client_id, all_returns):
-                raise cch_error(403, "Forbidden", f"User '{actor.id}' cannot access client '{client_id}'.")
+            with ctx.store.lock:
+                client = ctx.store.collection(CLIENTS_COLL).get(client_id)
+                if client is None:
+                    raise cch_error(404, "NotFound", f"Client '{client_id}' was not found.")
+                all_returns = ctx.store.collection(RETURNS_COLL).values()
+                if not can_view_client(actor, client_id, all_returns):
+                    raise cch_error(
+                        403, "Forbidden", f"User '{actor.id}' cannot access client '{client_id}'."
+                    )
             return client
 
         # -- Returns CRUD & listing ---------------------------------------------------
@@ -191,33 +228,34 @@ class CchProvider(Provider):
             actor = require_actor(ctx, request)
             needle = (search or "").strip().lower()
             rows: list[dict[str, Any]] = []
-            for rec in ctx.store.collection(RETURNS_COLL).values():
-                if not can_view_return(actor, rec):
-                    continue
-                if tax_year is not None and rec["tax_year"] != tax_year:
-                    continue
-                if form_type and rec["form_type"] != form_type:
-                    continue
-                if status and rec["status"] != status:
-                    continue
-                if client_id and rec["client_id"] != client_id:
-                    continue
-                if only_errors and rec["diagnostic_counts"]["severe"] == 0:
-                    continue
-                if needle:
-                    hay = " ".join(
-                        (
-                            rec["id"],
-                            rec["client_name"],
-                            rec["legal_name"],
-                            rec["form_type"],
-                            rec["preparer_name"],
-                            rec["reviewer_name"],
-                        )
-                    ).lower()
-                    if needle not in hay:
+            with ctx.store.lock:
+                for rec in ctx.store.collection(RETURNS_COLL).values():
+                    if not can_view_return(actor, rec):
                         continue
-                rows.append(return_list_item(rec))
+                    if tax_year is not None and rec["tax_year"] != tax_year:
+                        continue
+                    if form_type and rec["form_type"] != form_type:
+                        continue
+                    if status and rec["status"] != status:
+                        continue
+                    if client_id and rec["client_id"] != client_id:
+                        continue
+                    if only_errors and rec["diagnostic_counts"]["severe"] == 0:
+                        continue
+                    if needle:
+                        hay = " ".join(
+                            (
+                                rec["id"],
+                                rec["client_name"],
+                                rec["legal_name"],
+                                rec["form_type"],
+                                rec["preparer_name"],
+                                rec["reviewer_name"],
+                            )
+                        ).lower()
+                        if needle not in hay:
+                            continue
+                    rows.append(return_list_item(rec))
             rows.sort(key=lambda r: (-r["tax_year"], r["client_id"]))
             return {
                 "items": rows,
@@ -232,7 +270,7 @@ class CchProvider(Provider):
             if not actor.can_create_return:
                 raise cch_error(403, "Forbidden", f"Role '{actor.role}' cannot create tax returns.")
             client_id = str(payload.get("client_id") or "").strip()
-            if not client_id or ctx.store.collection(CLIENTS_COLL).get(client_id) is None:
+            if not client_id:
                 raise cch_error(400, "BadRequest", f"Unknown client_id '{client_id}'.")
             raw_year = payload.get("tax_year", 2026)
             if isinstance(raw_year, bool) or not isinstance(raw_year, int) or not (2000 <= raw_year <= 2035):
@@ -245,6 +283,15 @@ class CchProvider(Provider):
                     f"form_type must be one of: {', '.join(VALID_FORM_TYPES)}.",
                 )
             with ctx.store.lock:
+                all_returns = ctx.store.collection(RETURNS_COLL).values()
+                if not can_view_client(actor, client_id, all_returns):
+                    raise cch_error(
+                        403,
+                        "Forbidden",
+                        f"User '{actor.id}' cannot create returns for client '{client_id}'.",
+                    )
+                if ctx.store.collection(CLIENTS_COLL).get(client_id) is None:
+                    raise cch_error(400, "BadRequest", f"Unknown client_id '{client_id}'.")
                 try:
                     record = create_return_record(ctx, actor, client_id, raw_year, form_type)
                 except ValueError as exc:
@@ -254,28 +301,30 @@ class CchProvider(Provider):
         @app.get("/api/v1/returns/{return_id}")
         async def get_return(request: Request, return_id: str) -> dict[str, Any]:
             actor = require_actor(ctx, request)
-            record = _get_return_or_404(ctx, return_id)
-            require_can_view(actor, record)
-            return {**record, "worksheet_schema": WORKSHEET_TREE}
+            with ctx.store.lock:
+                record = _get_return_or_404(ctx, return_id)
+                require_can_view(actor, record)
+                return {**record, "worksheet_schema": WORKSHEET_TREE}
 
         # -- Worksheet tree updates ---------------------------------------------------
         @app.get("/api/v1/returns/{return_id}/worksheets/{worksheet_id}")
         async def get_worksheet(request: Request, return_id: str, worksheet_id: str) -> dict[str, Any]:
             actor = require_actor(ctx, request)
-            record = _get_return_or_404(ctx, return_id)
-            require_can_view(actor, record)
-            spec = WORKSHEET_BY_ID.get(worksheet_id)
-            if spec is None:
-                raise cch_error(404, "NotFound", f"Worksheet '{worksheet_id}' was not found.")
-            return {
-                "return_id": return_id,
-                "worksheet": spec,
-                "values": record["worksheets"].get(worksheet_id, {}),
-                "summary": record["summary"],
-                "version": record["version"],
-                "status": record["status"],
-                "simulated": True,
-            }
+            with ctx.store.lock:
+                record = _get_return_or_404(ctx, return_id)
+                require_can_view(actor, record)
+                spec = WORKSHEET_BY_ID.get(worksheet_id)
+                if spec is None:
+                    raise cch_error(404, "NotFound", f"Worksheet '{worksheet_id}' was not found.")
+                return {
+                    "return_id": return_id,
+                    "worksheet": spec,
+                    "values": record["worksheets"].get(worksheet_id, {}),
+                    "summary": record["summary"],
+                    "version": record["version"],
+                    "status": record["status"],
+                    "simulated": True,
+                }
 
         @app.put("/api/v1/returns/{return_id}/worksheets/{worksheet_id}")
         @app.patch("/api/v1/returns/{return_id}/worksheets/{worksheet_id}")
@@ -286,25 +335,23 @@ class CchProvider(Provider):
             payload: dict[str, Any] = Body(...),
         ) -> dict[str, Any]:
             actor = require_actor(ctx, request)
-            if worksheet_id not in WORKSHEET_BY_ID:
-                raise cch_error(404, "NotFound", f"Worksheet '{worksheet_id}' was not found.")
-            raw_fields = payload.get("values") if isinstance(payload.get("values"), dict) else payload
-            if not isinstance(raw_fields, dict):
-                raise cch_error(400, "BadRequest", "Request body must provide worksheet field values.")
-            patch_input = {k: v for k, v in raw_fields.items() if k != "version"}
-            expected_version = payload.get("version")
-            if not patch_input:
-                raise cch_error(400, "BadRequest", "At least one worksheet field must be provided.")
-            try:
-                cleaned = validate_worksheet_patch(worksheet_id, patch_input)
-            except ValueError as exc:
-                raise cch_error(422, "ValidationError", str(exc)) from exc
-
             with ctx.store.lock:
                 record = _get_return_or_404(ctx, return_id)
                 require_can_edit(actor, record)
+                if worksheet_id not in WORKSHEET_BY_ID:
+                    raise cch_error(404, "NotFound", f"Worksheet '{worksheet_id}' was not found.")
                 _require_editable_status(record)
-                _check_version(record, expected_version)
+                _check_request_version(request, record, payload)
+                if "values" in payload and not isinstance(payload["values"], dict):
+                    raise cch_error(400, "BadRequest", "Request body 'values' must be an object.")
+                raw_fields = payload.get("values", payload)
+                patch_input = {k: v for k, v in raw_fields.items() if k != "version"}
+                if not patch_input:
+                    raise cch_error(400, "BadRequest", "At least one worksheet field must be provided.")
+                try:
+                    cleaned = validate_worksheet_patch(worksheet_id, patch_input)
+                except ValueError as exc:
+                    raise cch_error(422, "ValidationError", str(exc)) from exc
                 ws = record["worksheets"].setdefault(worksheet_id, {})
                 changed_keys = sorted(k for k, v in cleaned.items() if ws.get(k) != v)
                 ws.update(cleaned)
@@ -326,28 +373,34 @@ class CchProvider(Provider):
                     f"Updated {worksheet_id} ({', '.join(changed_keys) or 'no value change'}).",
                     worksheet_id=worksheet_id,
                 )
-            return {
-                "return_id": return_id,
-                "worksheet_id": worksheet_id,
-                "values": record["worksheets"][worksheet_id],
-                "version": record["version"],
-                "status": record["status"],
-                "form_type": record["form_type"],
-                "summary": record["summary"],
-                "diagnostics": record["diagnostics"],
-                "diagnostic_counts": record["diagnostic_counts"],
-                "updated_at": record["updated_at"],
-                "simulated": True,
-                "filing_enabled": False,
-            }
+                return {
+                    "return_id": return_id,
+                    "worksheet_id": worksheet_id,
+                    "values": record["worksheets"][worksheet_id],
+                    "version": record["version"],
+                    "status": record["status"],
+                    "form_type": record["form_type"],
+                    "summary": record["summary"],
+                    "diagnostics": record["diagnostics"],
+                    "diagnostic_counts": record["diagnostic_counts"],
+                    "updated_at": record["updated_at"],
+                    "simulated": True,
+                    "filing_enabled": False,
+                }
 
         # -- Calculation & diagnostics ------------------------------------------------
         @app.post("/api/v1/returns/{return_id}/calculate")
-        async def calculate_return(request: Request, return_id: str) -> dict[str, Any]:
+        async def calculate_return(
+            request: Request,
+            return_id: str,
+            payload: dict[str, Any] = Body(default={}),
+        ) -> dict[str, Any]:
             actor = require_actor(ctx, request)
             with ctx.store.lock:
                 record = _get_return_or_404(ctx, return_id)
-                require_can_view(actor, record)
+                require_can_edit(actor, record)
+                _require_editable_status(record)
+                _check_request_version(request, record, payload)
                 recompute_return(record)
                 append_audit(
                     ctx,
@@ -361,32 +414,33 @@ class CchProvider(Provider):
                         f"{record['diagnostic_counts']['warning']} warning."
                     ),
                 )
-            return {
-                "return_id": return_id,
-                "version": record["version"],
-                "status": record["status"],
-                "summary": record["summary"],
-                "diagnostics": record["diagnostics"],
-                "diagnostic_counts": record["diagnostic_counts"],
-                "simulated": True,
-                "filing_enabled": False,
-            }
+                return {
+                    "return_id": return_id,
+                    "version": record["version"],
+                    "status": record["status"],
+                    "summary": record["summary"],
+                    "diagnostics": record["diagnostics"],
+                    "diagnostic_counts": record["diagnostic_counts"],
+                    "simulated": True,
+                    "filing_enabled": False,
+                }
 
         @app.get("/api/v1/returns/{return_id}/diagnostics")
         async def get_diagnostics(request: Request, return_id: str) -> dict[str, Any]:
             actor = require_actor(ctx, request)
-            record = _get_return_or_404(ctx, return_id)
-            require_can_view(actor, record)
-            return {
-                "return_id": return_id,
-                "version": record["version"],
-                "status": record["status"],
-                "diagnostics": record["diagnostics"],
-                "diagnostic_counts": record["diagnostic_counts"],
-                "ready_eligible": record["diagnostic_counts"]["severe"] == 0,
-                "simulated": True,
-                "filing_enabled": False,
-            }
+            with ctx.store.lock:
+                record = _get_return_or_404(ctx, return_id)
+                require_can_view(actor, record)
+                return {
+                    "return_id": return_id,
+                    "version": record["version"],
+                    "status": record["status"],
+                    "diagnostics": record["diagnostics"],
+                    "diagnostic_counts": record["diagnostic_counts"],
+                    "ready_eligible": record["diagnostic_counts"]["severe"] == 0,
+                    "simulated": True,
+                    "filing_enabled": False,
+                }
 
         # -- Workflow: submit review, review, mark ready, reopen ----------------------
         @app.post("/api/v1/returns/{return_id}/submit-review")
@@ -400,7 +454,7 @@ class CchProvider(Provider):
                 record = _get_return_or_404(ctx, return_id)
                 require_can_edit(actor, record)
                 _require_editable_status(record)
-                _check_version(record, payload.get("version"))
+                _check_request_version(request, record, payload)
                 recompute_return(record)
                 now_iso = ctx.clock.now().isoformat()
                 record["status"] = "In Review"
@@ -431,17 +485,17 @@ class CchProvider(Provider):
         ) -> dict[str, Any]:
             actor = require_actor(ctx, request)
             decision = str(payload.get("decision") or "").strip().lower()
-            if decision not in ("approve", "request_changes"):
-                raise cch_error(
-                    400,
-                    "BadRequest",
-                    "decision must be 'approve' or 'request_changes'.",
-                )
             notes = str(payload.get("notes") or "").strip()[:2000]
             with ctx.store.lock:
                 record = _get_return_or_404(ctx, return_id)
                 require_can_review(actor, record)
-                _check_version(record, payload.get("version"))
+                if decision not in ("approve", "request_changes"):
+                    raise cch_error(
+                        400,
+                        "BadRequest",
+                        "decision must be 'approve' or 'request_changes'.",
+                    )
+                _check_request_version(request, record, payload)
                 if record["status"] == "Ready for Filing":
                     raise cch_error(
                         409,
@@ -450,6 +504,16 @@ class CchProvider(Provider):
                     )
                 if decision == "approve":
                     _check_sod(actor, record)
+                    summary = compute_summary(record)
+                    diagnostics = evaluate_diagnostics(record, summary)
+                    severe = [d for d in diagnostics if d["severity"] == "severe"]
+                    if severe:
+                        raise cch_error(
+                            422,
+                            "SevereDiagnosticsBlocking",
+                            f"Cannot approve return: {len(severe)} severe diagnostic(s) must be resolved.",
+                            details=severe,
+                        )
                 now_iso = ctx.clock.now().isoformat()
                 if notes:
                     record["worksheets"]["review.signoff"]["reviewer_notes"] = notes
@@ -481,7 +545,7 @@ class CchProvider(Provider):
             with ctx.store.lock:
                 record = _get_return_or_404(ctx, return_id)
                 require_can_review(actor, record)
-                _check_version(record, payload.get("version"))
+                _check_request_version(request, record, payload)
                 if record["status"] == "Ready for Filing":
                     raise cch_error(
                         409,
@@ -489,8 +553,9 @@ class CchProvider(Provider):
                         f"Return '{return_id}' is already marked Ready for Filing (simulated).",
                     )
                 _check_sod(actor, record)
-                recompute_return(record)
-                severe = [d for d in record["diagnostics"] if d["severity"] == "severe"]
+                summary = compute_summary(record)
+                diagnostics = evaluate_diagnostics(record, summary)
+                severe = [d for d in diagnostics if d["severity"] == "severe"]
                 if severe:
                     raise cch_error(
                         422,
@@ -512,6 +577,7 @@ class CchProvider(Provider):
                 record["version"] += 1
                 record["updated_at"] = now_iso
                 record["updated_by"] = actor.id
+                recompute_return(record)
                 append_audit(
                     ctx,
                     return_id,
@@ -532,7 +598,7 @@ class CchProvider(Provider):
             with ctx.store.lock:
                 record = _get_return_or_404(ctx, return_id)
                 require_can_review(actor, record)
-                _check_version(record, payload.get("version"))
+                _check_request_version(request, record, payload)
                 if record["status"] == "In Progress":
                     raise cch_error(409, "AlreadyOpen", f"Return '{return_id}' is already In Progress.")
                 now_iso = ctx.clock.now().isoformat()
@@ -556,8 +622,9 @@ class CchProvider(Provider):
         @app.post("/api/v1/returns/{return_id}/efile")
         async def block_efile(request: Request, return_id: str) -> dict[str, Any]:
             actor = require_actor(ctx, request)
-            record = _get_return_or_404(ctx, return_id)
-            require_can_view(actor, record)
+            with ctx.store.lock:
+                record = _get_return_or_404(ctx, return_id)
+                require_can_view(actor, record)
             raise cch_error(
                 422,
                 "SimulationOnly",
@@ -568,9 +635,10 @@ class CchProvider(Provider):
         @app.get("/api/v1/returns/{return_id}/notes")
         async def list_notes(request: Request, return_id: str) -> dict[str, Any]:
             actor = require_actor(ctx, request)
-            record = _get_return_or_404(ctx, return_id)
-            require_can_view(actor, record)
-            items = [n for n in ctx.store.collection(NOTES_COLL).values() if n["return_id"] == return_id]
+            with ctx.store.lock:
+                record = _get_return_or_404(ctx, return_id)
+                require_can_view(actor, record)
+                items = [n for n in ctx.store.collection(NOTES_COLL).values() if n["return_id"] == return_id]
             items.sort(key=lambda n: n["created_at"], reverse=True)
             return {"items": items, "count": len(items)}
 
@@ -581,26 +649,29 @@ class CchProvider(Provider):
             payload: dict[str, Any] = Body(...),
         ) -> dict[str, Any]:
             actor = require_actor(ctx, request)
-            record = _get_return_or_404(ctx, return_id)
-            require_can_edit(actor, record)
-            try:
-                note = add_note(
-                    ctx,
-                    return_id,
-                    actor,
-                    str(payload.get("text") or ""),
-                    str(payload["worksheet_id"]) if payload.get("worksheet_id") else None,
-                )
-            except ValueError as exc:
-                raise cch_error(422, "ValidationError", str(exc)) from exc
+            with ctx.store.lock:
+                record = _get_return_or_404(ctx, return_id)
+                require_can_edit(actor, record)
+                _check_request_version(request, record, payload)
+                try:
+                    note = add_note(
+                        ctx,
+                        return_id,
+                        actor,
+                        str(payload.get("text") or ""),
+                        str(payload["worksheet_id"]) if payload.get("worksheet_id") else None,
+                    )
+                except ValueError as exc:
+                    raise cch_error(422, "ValidationError", str(exc)) from exc
             return note
 
         @app.get("/api/v1/returns/{return_id}/audit")
         async def list_audit(request: Request, return_id: str) -> dict[str, Any]:
             actor = require_actor(ctx, request)
-            record = _get_return_or_404(ctx, return_id)
-            require_can_view(actor, record)
-            items = [e for e in ctx.store.collection(AUDIT_COLL).values() if e["return_id"] == return_id]
+            with ctx.store.lock:
+                record = _get_return_or_404(ctx, return_id)
+                require_can_view(actor, record)
+                items = [e for e in ctx.store.collection(AUDIT_COLL).values() if e["return_id"] == return_id]
             items.sort(key=lambda e: e["id"], reverse=True)
             return {"items": items, "count": len(items)}
 

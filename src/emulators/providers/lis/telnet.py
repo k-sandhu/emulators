@@ -191,6 +191,7 @@ class TelnetConnection:
         """Read one EOR-terminated record with IAC IAC unescaped and IAC EOR stripped."""
         record = bytearray()
         controls = 0
+        last_nop = 0.0
         while True:
             if self._pos >= len(self._buf):
                 await self._fill()
@@ -220,6 +221,12 @@ class TelnetConnection:
             if cmd == EOR:
                 return bytes(record)
 
+            if cmd == NOP and not record:
+                now = asyncio.get_running_loop().time()
+                if now - last_nop >= 1:
+                    # Periodic keepalives should not consume the control burst budget.
+                    last_nop = now
+                    controls = 0
             controls += 1
             if controls > self.max_control_per_record:
                 raise ValueError(

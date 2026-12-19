@@ -20,7 +20,7 @@ from .options import build_options
 
 
 def authenticate(ctx: ProviderContext, request: Request) -> Record:
-    host = request.headers.get("x-forwarded-host", request.headers.get("host", "")).split(":")[0]
+    host = request.headers.get("x-forwarded-host", request.headers.get("host", "")).split(":")[0].lower()
     data_route = request.url.path.startswith(("/v2/stocks/", "/v1beta1/options/"))
     expected = "data.alpaca.markets" if data_route else "paper-api.alpaca.markets"
     if host in ctx.provider.hosts and host != expected:
