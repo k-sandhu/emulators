@@ -38,17 +38,23 @@ async def lis_terminal_server(
             # Each operator has a private credential and HTTP session. Do not forward
             # credentials between terminals, even when the host and mode match.
             async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=hub.gateway),
+                transport=httpx.ASGITransport(app=hub.gateway, raise_app_exceptions=False),
                 base_url="https://api.lis.halcyonadvisory.example",
             ) as client:
                 session = PanelSession(client, mode)
                 panel = session.initial()
                 while panel is not None:
                     async with asyncio.timeout(idle_timeout):
-                        await wire.write_record(codec.encode(panel))
-                        while (aid := codec.decode(await wire.read_record())) is None:
-                            pass
-                        panel = await session.handle(aid)
+                        # Redisplay after an unrecognized read to unlock the keyboard.
+                        # Close after repeated rejections to avoid a client error loop.
+                        for _ in range(2):
+                            await wire.write_record(codec.encode(panel))
+                            aid = codec.decode(await wire.read_record())
+                            if aid is not None:
+                                panel = await session.handle(aid)
+                                break
+                        else:
+                            return
         except (OSError, EOFError, ValueError, httpx.HTTPError):
             # Never log the incoming record. Sign-on input may contain a key.
             pass

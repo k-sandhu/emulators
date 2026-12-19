@@ -17,6 +17,7 @@ from emulators.world.model import Person
 
 DEFAULT_TOKEN = "drake_halcyon_local"
 DEFAULT_CLIENT_ID = "drake-desktop-shell"
+MAX_MONEY = Decimal("999999999999.99")
 
 FILING_STATUSES: dict[str, dict[str, str]] = {
     "single": {"code": "1", "label": "Single"},
@@ -201,7 +202,21 @@ def parse_money(value: Any, field_name: str, *, allow_negative: bool = False) ->
         raise drake_error(422, "validation_error", f"Field '{field_name}' must be a finite number.")
     if not allow_negative and dec < Decimal("0"):
         raise drake_error(422, "validation_error", f"Field '{field_name}' cannot be negative.")
-    return dec.quantize(Decimal("0.01"))
+    try:
+        quantized = dec.quantize(Decimal("0.01"))
+    except InvalidOperation as exc:
+        raise drake_error(
+            422, "validation_error", f"Field '{field_name}' is out of range for a decimal amount."
+        ) from exc
+    if abs(quantized) > MAX_MONEY:
+        raise drake_error(
+            422,
+            "validation_error",
+            f"Field '{field_name}' exceeds the maximum allowed amount ({MAX_MONEY}).",
+        )
+    if quantized == Decimal("0"):
+        return Decimal("0.00")
+    return quantized
 
 
 def money_str(value: Decimal | int | float | str) -> str:

@@ -37,6 +37,15 @@ ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 ADMIN_PREFIX = "/_emulator"
 MAX_BODY_CAPTURE = 64 * 1024
 REDACT_HEADERS = {"authorization", "cookie", "x-api-key"}
+_CREDENTIAL_PARAMS = {
+    "authtoken",
+    "api_token",
+    "apikey",
+    "refresh_token",
+    "access_token",
+    "client_secret",
+    "token",
+}
 
 
 def _journal_query(raw: bytes) -> str:
@@ -44,7 +53,7 @@ def _journal_query(raw: bytes) -> str:
     fields = raw.decode("latin-1").split("&")
     for index, parameter in enumerate(fields):
         name, separator, _ = parameter.partition("=")
-        if separator and unquote_plus(name).casefold() in {"authtoken", "api_token", "apikey"}:
+        if separator and unquote_plus(name).casefold() in _CREDENTIAL_PARAMS:
             fields[index] = f"{name}=<redacted>"
     return "&".join(fields)
 
@@ -282,6 +291,9 @@ class EmulatorMiddleware:
         finally:
             if not is_admin:
                 headers = {k.decode("latin-1"): v.decode("latin-1") for k, v in scope.get("headers", [])}
+                # A grant may be form-encoded, JSON or truncated at the capture
+                # limit. Do not attempt to parse secrets from a partial payload.
+                grant = path.rstrip("/").endswith(("/oauth/token", "/oauth2/token", "/oauth2/revoke"))
                 self.journal.append(
                     {
                         "provider": self.provider,
@@ -291,7 +303,9 @@ class EmulatorMiddleware:
                         "path": path,
                         "query": _journal_query(scope.get("query_string", b"")),
                         "headers": {k: _redact(k, v) for k, v in headers.items()},
-                        "body": _decode_body(bytes(captured), headers.get("content-type", "")),
+                        "body": "<redacted>"
+                        if grant and captured
+                        else _decode_body(bytes(captured), headers.get("content-type", "")),
                         "status": status_holder["status"],
                         "fault": rule.id if rule else None,
                         "duration_ms": round((time.perf_counter() - started) * 1000, 2),

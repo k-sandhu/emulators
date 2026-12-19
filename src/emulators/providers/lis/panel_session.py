@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import shlex
 import unicodedata
@@ -29,6 +30,9 @@ _ACC_PREFIX_RE = re.compile(r"^ACC-", re.IGNORECASE)
 _ORDER_PREFIX_RE = re.compile(r"^ord[-_]", re.IGNORECASE)
 _SPEC_PREFIX_RE = re.compile(r"^spec[-_]", re.IGNORECASE)
 _LOOKUP_PREFIX_RE = re.compile(r"^(?:ACC-|ord[-_]|spec[-_])", re.IGNORECASE)
+_CLINICAL_PATH = re.compile(
+    r"v1/(?:orders|specimens|patients)(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)?(?:/results|/verify|/custody|/receive)?"
+)
 
 _RECEIVE_OPT_KEYS = frozenset({"cond", "condition", "vol", "volume_ml", "loc", "storage", "notes"})
 _RESULT_OPT_KEYS = frozenset({"inst", "instrument_id", "notes"})
@@ -418,6 +422,10 @@ class PanelSession:
         key = api_key_override if api_key_override is not None else self._api_key
         if not key:
             return None, _ApiError(401, "UNAUTHORIZED", "Missing LIS API key.")
+        if not _CLINICAL_PATH.fullmatch(rel_path):
+            return None, _ApiError(400, "INVALID_ID", "Use a valid clinical record ID.")
+        if not key.isascii() or not key.isprintable():
+            return None, _ApiError(401, "UNAUTHORIZED", "Expected an ASCII lab key.")
 
         headers = {"Accept": "application/json", "X-API-Key": key}
         try:
@@ -775,8 +783,7 @@ class PanelSession:
         if len(self._cursor_stack) <= 1:
             self._set_status("[TOP]", "Already at first page of worklist.")
             return
-        self._cursor_stack.pop()
-        await self._load_worklist(reset_page=False)
+        await self._load_worklist(reset_page=False, cursors=self._cursor_stack[:-1])
 
     async def _page_down(self) -> None:
         if self._screen == "results":
@@ -801,8 +808,7 @@ class PanelSession:
         if not self._has_more or not self._next_cursor:
             self._set_status("[BOT]", "Already at bottom of worklist.")
             return
-        self._cursor_stack.append(self._next_cursor)
-        await self._load_worklist(reset_page=False)
+        await self._load_worklist(reset_page=False, cursors=[*self._cursor_stack, self._next_cursor])
 
     async def _open_order_screen(self, target: str) -> None:
         oid = str((self._order_detail or {}).get("id") or self._selected_order_id or "")
@@ -876,7 +882,10 @@ class PanelSession:
                 self._set_status("[RDY]", "Enter accession (ACC-...), order ID, specimen ID, or row #.")
             return self._render()
 
-        if len(tokens) == 1 and self._is_direct_lookup_token(cmd):
+        if len(tokens) == 1 and (
+            self._is_direct_lookup_token(cmd)
+            or (self._screen in ("worklist", "lookup") and _DIGITS_RE.fullmatch(cmd))
+        ):
             target = self._screen if self._screen in ("receive", "verify") else "detail"
             await self._lookup_and_open(cmd, target)
             return self._render()
@@ -979,9 +988,11 @@ class PanelSession:
 
     async def _apply_filter_command(self, tokens: list[str]) -> None:
         if not tokens or tokens[0].upper() in ("CLEAR", "RESET", "ALL"):
-            self._filters = {"status": "", "priority": "", "patient_mrn": ""}
-            await self._load_worklist(reset_page=True)
+            await self._load_worklist(
+                reset_page=True, filters={"status": "", "priority": "", "patient_mrn": ""}
+            )
             return
+        filters = self._filters.copy()
         _, opts = _parse_kv_and_args(tokens)
         if not opts:
             self._set_status("[VAL]", "Use FLT status=<s> prio=<p> mrn=<m> or FLT RESET.")
@@ -992,19 +1003,19 @@ class PanelSession:
                 if norm and norm not in VALID_STATUSES:
                     self._set_status("[VAL]", f"Status must be one of {', '.join(VALID_STATUSES)}.")
                     return
-                self._filters["status"] = norm
+                filters["status"] = norm
             elif key in ("prio", "priority"):
                 low = norm.lower()
                 if low and low not in VALID_PRIORITIES:
                     self._set_status("[VAL]", f"Priority must be one of {', '.join(VALID_PRIORITIES)}.")
                     return
-                self._filters["priority"] = low
+                filters["priority"] = low
             elif key in ("mrn", "patient_mrn"):
-                self._filters["patient_mrn"] = norm
+                filters["patient_mrn"] = norm
             else:
                 self._set_status("[VAL]", f"Unknown filter '{key}'. Use status=, prio=, mrn=.")
                 return
-        await self._load_worklist(reset_page=True)
+        await self._load_worklist(reset_page=True, filters=filters)
 
     # -- Receive, Result, Verify staging --------------------------------------------------
 
@@ -1022,6 +1033,9 @@ class PanelSession:
 
     async def _handle_receive_args(self, tokens: list[str], *, direct_input: bool) -> None:
         positional, opts = _parse_kv_and_args(tokens)
+        if len(positional) > 1:
+            self._set_status("[VAL]", "Use one specimen ID and named receive options.")
+            return
         if positional and not opts:
             first = positional[0]
             if first.lower() in VALID_CONDITIONS and (direct_input or self._screen == "receive"):
@@ -1073,7 +1087,7 @@ class PanelSession:
         if vol_raw:
             try:
                 vol = float(vol_raw)
-                if vol <= 0:
+                if not math.isfinite(vol) or vol <= 0:
                     raise ValueError
             except ValueError:
                 self._set_status("[VAL]", "Volume (mL) must be a positive number.")
@@ -1134,7 +1148,7 @@ class PanelSession:
         if unknown:
             self._set_status("[VAL]", f"Unknown result option '{_cp037(unknown[0])}'.")
             return
-        if len(positional) < 2:
+        if len(positional) != 2:
             self._set_status("[VAL]", "Use ADD <test_code> <value> [inst=<id>] [notes=...].")
             return
         test_code = positional[0].strip()
@@ -1191,6 +1205,9 @@ class PanelSession:
 
     async def _handle_verify_args(self, tokens: list[str], *, direct_input: bool) -> None:
         positional, opts = _parse_kv_and_args(tokens)
+        if len(positional) > 1:
+            self._set_status("[VAL]", "Use one order ID and named verification options.")
+            return
         if positional and not opts:
             first = positional[0]
             if not direct_input or self._is_direct_lookup_token(first) or _DIGITS_RE.match(first):
@@ -1266,18 +1283,24 @@ class PanelSession:
         if not self._selected_order_id and self._orders:
             self._selected_order_id = str(self._orders[0].get("id") or "")
 
-    async def _load_worklist(self, *, reset_page: bool) -> bool:
+    async def _load_worklist(
+        self,
+        *,
+        reset_page: bool,
+        cursors: list[str | None] | None = None,
+        filters: dict[str, str] | None = None,
+    ) -> bool:
         if not self._require_auth():
             return False
-        if reset_page:
-            self._cursor_stack = [None]
+        cursors = [None] if reset_page else cursors or self._cursor_stack
+        filters = filters or self._filters
         params: dict[str, Any] = {"limit": WORKLIST_PAGE_SIZE}
-        cursor = self._cursor_stack[-1]
+        cursor = cursors[-1]
         if cursor:
             params["cursor"] = cursor
         for field in ("status", "priority", "patient_mrn"):
-            if self._filters.get(field):
-                params[field] = self._filters[field]
+            if filters.get(field):
+                params[field] = filters[field]
 
         data, err = await self._request("GET", "v1/orders", params=params)
         if err is not None:
@@ -1290,8 +1313,8 @@ class PanelSession:
         assert data is not None
         raw_orders = data.get("data")
         total = int(data.get("total") or 0)
-        if not raw_orders and len(self._cursor_stack) > 1 and total > 0:
-            self._cursor_stack = [None]
+        if not raw_orders and len(cursors) > 1 and total > 0:
+            cursors = [None]
             params.pop("cursor", None)
             data, err = await self._request("GET", "v1/orders", params=params)
             if err is not None:
@@ -1302,6 +1325,8 @@ class PanelSession:
                 return False
             assert data is not None
 
+        self._cursor_stack = cursors
+        self._filters = filters
         self._apply_worklist_page(data)
         self._go("worklist")
         self._set_status(

@@ -14,6 +14,10 @@ sed -i -e 's|^port=3389$|port=tcp://127.0.0.1:3390|' \
   -e 's/^rdpdr=.*/rdpdr=false/' -e 's/^cliprdr=.*/cliprdr=false/' /etc/xrdp/xrdp.ini
 sed -i -e 's/^AllowRootLogin=.*/AllowRootLogin=false/' -e 's/^MaxSessions=.*/MaxSessions=1/' \
   -e 's/^KillDisconnected=.*/KillDisconnected=false/' /etc/xrdp/sesman.ini
+for setting in 'port=tcp://127.0.0.1:3390' security_layer=tls rdpdr=false cliprdr=false; do
+  grep -Fxq "$setting" /etc/xrdp/xrdp.ini || { echo "xrdp configuration missing $setting" >&2; exit 1; }
+done
+grep -Fxq 'AllowRootLogin=false' /etc/xrdp/sesman.ini
 dbus-uuidgen --ensure
 /usr/sbin/xrdp-sesman
 /usr/sbin/xrdp

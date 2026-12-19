@@ -47,6 +47,28 @@ async def _sign_on(session: PanelSession, key: str = API_KEY) -> Panel:
     return panel
 
 
+@pytest.mark.parametrize("mode", ["5250", "3270"])
+async def test_transactional_worklist_input(mode: str) -> None:
+    hub = EmulatorHub(providers=["lis"], anchor="2026-10-16")
+    async with _uncred_client(hub) as client:
+        session = PanelSession(client, mode)
+        await session.handle(Aid("ENTER", "é"))
+        first = await _sign_on(session)
+        assert "ACC-2026-000002" in _text(first)
+        await client.post("_emulator/faults", json={"path": "/v1/orders", "status": 503, "times": 1})
+        failed = _assert_panel(await session.handle(Aid("F8")))
+        assert "Page 1" in _text(failed) and "503" in _text(failed)
+        invalid = _assert_panel(await session.handle(Aid("ENTER", "FLT status=final prio=unknown")))
+        assert "Flt: none" in _text(invalid)
+        second = _assert_panel(await session.handle(Aid("ENTER", "2")))
+        assert "Detail: ACC-2026-000002" in _text(second)
+        for command in ("RCV vol=nan", "RCV vol=inf", "VFY 1 2", "ACC bad/id"):
+            rejected = _assert_panel(await session.handle(Aid("ENTER", command)))
+            assert "CONFIRMATION REQUIRED" not in _text(rejected)
+            assert "[VAL]" in _text(rejected) or "INVALID_ID" in _text(rejected)
+        assert all(row["method"] == "GET" for row in hub.context("lis").journal.entries())
+
+
 @pytest.mark.asyncio
 async def test_invalid_mode_rejected(make_hub):
     hub = make_hub("lis")

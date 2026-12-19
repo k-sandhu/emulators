@@ -33,7 +33,6 @@ async def test_option_chain_format_and_filtering(make_client: Any) -> None:
         data = body["data"]
         assert data["lastTrade"] == "$100.00 AS OF Oct 16, 2026"
         rows = data["table"]["rows"]
-        assert data["totalRecord"] == len(rows)
         assert data["totalRecord"] > 0
 
         current_expiry: date | None = None
@@ -57,6 +56,7 @@ async def test_option_chain_format_and_filtering(make_client: Any) -> None:
             assert int(row["p_Openinterest"]) > 0
             contracts += 1
         assert contracts >= 14
+        assert data["totalRecord"] == contracts
 
         client_resp = await c.get(f"{API}/api/quote/hag001/option-chain", params={"assetclass": "stocks"})
         assert client_resp.status_code == 200

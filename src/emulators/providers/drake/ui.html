@@ -440,6 +440,17 @@
     color: #111827;
   }
 
+  .screen-unsaved-tag {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-weight: 700;
+    color: #b45309;
+  }
+
+  .screen-btn.active .screen-unsaved-tag {
+    color: #fde68a;
+  }
+
   /* Center Active Return Header & Form Area */
   .return-banner {
     display: flex;
@@ -902,6 +913,7 @@
           <span class="return-banner-name" id="banner-name"></span>
           <span class="badge" id="banner-status" style="display:none"></span>
           <span class="badge" id="banner-dirty" style="display:none"></span>
+          <span class="badge badge-warn" id="banner-unsaved" style="display:none"></span>
         </div>
         <div class="return-row-meta" id="banner-meta"></div>
       </div>
@@ -945,6 +957,7 @@
       <button type="button" class="tb-btn" id="btn-close-modal" aria-label="Close dialog">X</button>
     </div>
     <form class="modal-body" id="new-return-form">
+      <div class="notice-box error" id="new-return-error" role="alert" style="display:none"></div>
       <div class="form-grid">
         <div class="field">
           <label for="nr-first">First Name *</label>
@@ -991,7 +1004,7 @@
       </div>
       <div class="actions-bar">
         <button type="button" class="tb-btn" id="btn-cancel-modal">Cancel</button>
-        <button type="submit" class="tb-btn primary">Create Return</button>
+        <button type="submit" class="tb-btn primary" id="btn-submit-new-return">Create Return</button>
       </div>
     </form>
   </div>
@@ -1004,11 +1017,18 @@
 
   // Bearer token lives strictly in JS closure memory — never persisted to Web Storage or cookies.
   let authToken = null;
+  let sessionEpoch = 0;
+  let sessionAbortController = null;
+  let listRequestSeq = 0;
+  let openRequestSeq = 0;
+
+  const EDITABLE_SCREENS = ["1", "2", "W2", "12", "20"];
 
   const bootstrapEl = document.getElementById("drake-bootstrap");
   const BOOTSTRAP = bootstrapEl ? JSON.parse(bootstrapEl.textContent || "{}") : {};
 
   const state = {
+    selectedUserId: BOOTSTRAP.defaultUser || "",
     actor: null,
     taxYear: BOOTSTRAP.taxYear || 2025,
     organization: "",
@@ -1039,6 +1059,7 @@
     bannerName: document.getElementById("banner-name"),
     bannerStatus: document.getElementById("banner-status"),
     bannerDirty: document.getElementById("banner-dirty"),
+    bannerUnsaved: document.getElementById("banner-unsaved"),
     bannerMeta: document.getElementById("banner-meta"),
     screenViewport: document.getElementById("screen-viewport"),
     summaryYear: document.getElementById("summary-year"),
@@ -1056,6 +1077,8 @@
     btnReset: document.getElementById("btn-reset"),
     modal: document.getElementById("new-return-modal"),
     newReturnForm: document.getElementById("new-return-form"),
+    newReturnError: document.getElementById("new-return-error"),
+    btnSubmitNewReturn: document.getElementById("btn-submit-new-return"),
     btnCloseModal: document.getElementById("btn-close-modal"),
     btnCancelModal: document.getElementById("btn-cancel-modal"),
   };
@@ -1094,18 +1117,111 @@
     return JSON.parse(JSON.stringify(obj));
   }
 
-  async function mintTokenForUser(userId) {
-    const resp = await fetch("./_emulator/tokens", {
+  function isStaleSession(epoch) {
+    return epoch !== sessionEpoch;
+  }
+
+  function isAbortError(err) {
+    return Boolean(err && (err.name === "AbortError" || err.code === 20));
+  }
+
+  function isScreenDirty(code) {
+    if (!state.activeReturn || !state.draft || !EDITABLE_SCREENS.includes(code)) return false;
+    return JSON.stringify(state.draft[code]) !== JSON.stringify(state.activeReturn.screens[code]);
+  }
+
+  function getDirtyScreens() {
+    if (!state.activeReturn || !state.draft) return [];
+    return EDITABLE_SCREENS.filter((code) => isScreenDirty(code));
+  }
+
+  function hasUnsavedEdits() {
+    return getDirtyScreens().length > 0;
+  }
+
+  function applyServerReturn(nextReturn, clearedScreens) {
+    const clearSet = new Set(clearedScreens || []);
+    const nextDraft = deepClone(nextReturn.screens);
+    if (state.activeReturn && state.activeReturn.id === nextReturn.id && state.draft) {
+      for (const sc of EDITABLE_SCREENS) {
+        if (!clearSet.has(sc) && isScreenDirty(sc)) {
+          nextDraft[sc] = state.draft[sc];
+        }
+      }
+    }
+    state.activeReturn = nextReturn;
+    state.draft = nextDraft;
+  }
+
+  function guardUnsavedEdits(actionLabel) {
+    const dirty = getDirtyScreens();
+    if (!dirty.length) return true;
+    const label = dirty.length === 1 ? "Screen " + dirty[0] : "Screens " + dirty.join(", ");
+    setStatus(
+      "Unsaved edits on " + label + ". Save pending screen changes (Ctrl+S) before " + actionLabel + ".",
+      "err"
+    );
+    return false;
+  }
+
+  function confirmDiscardUnsaved(actionLabel) {
+    const dirty = getDirtyScreens();
+    if (!dirty.length) return true;
+    const label = dirty.length === 1 ? "Screen " + dirty[0] : "Screens " + dirty.join(", ");
+    const msg =
+      "Unsaved edits on " + label + " will be lost if you " + actionLabel + ". Continue and discard unsaved edits?";
+    if (typeof window !== "undefined" && typeof window.confirm === "function") {
+      return window.confirm(msg);
+    }
+    setStatus("Unsaved edits on " + label + ". Save changes before " + actionLabel + ".", "err");
+    return false;
+  }
+
+  function updateUnsavedIndicators() {
+    const dirty = getDirtyScreens();
+    if (els.bannerUnsaved) {
+      if (state.activeReturn && dirty.length > 0) {
+        els.bannerUnsaved.style.display = "inline-block";
+        els.bannerUnsaved.textContent = "Unsaved: " + dirty.join(", ");
+      } else {
+        els.bannerUnsaved.style.display = "none";
+        els.bannerUnsaved.textContent = "";
+      }
+    }
+    const buttons = els.screenMenu.querySelectorAll(".screen-btn");
+    for (const btn of buttons) {
+      const code = btn.getAttribute("data-screen-code");
+      const marker = btn.querySelector(".screen-unsaved-tag");
+      if (marker) {
+        marker.style.display = code && isScreenDirty(code) ? "inline" : "none";
+      }
+    }
+  }
+
+  function setNewReturnError(message) {
+    if (!els.newReturnError) return;
+    if (message) {
+      els.newReturnError.textContent = message;
+      els.newReturnError.style.display = "block";
+    } else {
+      els.newReturnError.textContent = "";
+      els.newReturnError.style.display = "none";
+    }
+  }
+
+  async function mintTokenForUser(userId, signal) {
+    const opts = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ user: userId }),
-    });
+    };
+    if (signal) opts.signal = signal;
+    const resp = await fetch("./_emulator/tokens", opts);
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       const msg = (data.error && data.error.message) || ("Token mint failed (" + resp.status + ")");
       throw new Error(msg);
     }
-    authToken = data.access_token;
     return data;
   }
 
@@ -1119,12 +1235,28 @@
       headers.set("Content-Type", "application/json");
     }
     opts.headers = headers;
-    const resp = await fetch(relPath, opts);
+    if (!opts.signal && sessionAbortController) {
+      opts.signal = sessionAbortController.signal;
+    }
+    let resp;
+    try {
+      resp = await fetch(relPath, opts);
+    } catch (err) {
+      if (isAbortError(err)) {
+        return { ok: false, status: 0, aborted: true, data: {} };
+      }
+      return {
+        ok: false,
+        status: 0,
+        aborted: false,
+        data: { error: { message: (err && err.message) || "Network request failed." } },
+      };
+    }
     if (resp.status === 204) {
-      return { ok: true, status: 204, data: null };
+      return { ok: true, status: 204, aborted: false, data: null };
     }
     const data = await resp.json().catch(() => ({}));
-    return { ok: resp.ok, status: resp.status, data };
+    return { ok: resp.ok, status: resp.status, aborted: false, data };
   }
 
   function extractError(result, fallback) {
@@ -1135,25 +1267,50 @@
   }
 
   async function bootAsUser(userId) {
+    sessionEpoch += 1;
+    const epoch = sessionEpoch;
+    listRequestSeq += 1;
+    openRequestSeq += 1;
+    if (sessionAbortController) {
+      sessionAbortController.abort();
+    }
+    sessionAbortController = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const signal = sessionAbortController ? sessionAbortController.signal : undefined;
+
+    authToken = null;
+    closeNewReturnModal();
+    state.selectedUserId = userId;
+    state.actor = null;
     state.activeReturn = null;
     state.draft = null;
     state.returns = [];
     state.accessDeniedMessage = null;
+    els.rolePill.textContent = "connecting";
+    els.rolePill.className = "role-pill";
     setStatus("Authenticating as " + userId + "...", "");
 
+    let tokenData;
     try {
-      await mintTokenForUser(userId);
+      tokenData = await mintTokenForUser(userId, signal);
     } catch (err) {
+      if (isAbortError(err) || isStaleSession(epoch)) return;
       authToken = null;
       state.accessDeniedMessage = err.message;
+      els.rolePill.textContent = "denied";
+      els.rolePill.className = "role-pill role-unauthorized";
       renderAll();
       setStatus(err.message, "err");
       return;
     }
+    if (isStaleSession(epoch)) return;
+    authToken = tokenData.access_token;
 
-    const sess = await apiFetch("./api/v1/session");
+    const sess = await apiFetch("./api/v1/session", { signal });
+    if (sess.aborted || isStaleSession(epoch)) return;
     if (!sess.ok) {
       state.accessDeniedMessage = extractError(sess, "Session load failed.");
+      els.rolePill.textContent = "denied";
+      els.rolePill.className = "role-pill role-unauthorized";
       renderAll();
       setStatus(state.accessDeniedMessage, "err");
       return;
@@ -1172,15 +1329,16 @@
 
     renderPreparerSelector();
     renderScreenMenu();
-    await loadReturns(true);
+    await loadReturns(true, epoch);
   }
 
   function renderPreparerSelector() {
     els.preparerSelect.replaceChildren();
     const list = state.preparers.length ? state.preparers : [];
+    const selectedId = (state.actor && state.actor.user_id) || state.selectedUserId;
     for (const p of list) {
       const label = p.display_name + " (" + p.id + " · " + p.role + ")";
-      const opt = el("option", { value: p.id, selected: state.actor && state.actor.user_id === p.id }, label);
+      const opt = el("option", { value: p.id, selected: selectedId === p.id }, label);
       els.preparerSelect.appendChild(opt);
     }
     if (state.actor) {
@@ -1189,7 +1347,9 @@
     }
   }
 
-  async function loadReturns(autoOpenFirst) {
+  async function loadReturns(autoOpenFirst, expectedEpoch) {
+    const epoch = expectedEpoch !== undefined ? expectedEpoch : sessionEpoch;
+    const reqSeq = ++listRequestSeq;
     const params = new URLSearchParams();
     const q = els.returnFilter.value.trim();
     const st = els.statusFilter.value;
@@ -1197,7 +1357,12 @@
     if (st) params.set("status", st);
     const qs = params.toString() ? "?" + params.toString() : "";
 
-    const res = await apiFetch("./api/v1/returns" + qs);
+    const res = await apiFetch("./api/v1/returns" + qs, {
+      signal: sessionAbortController ? sessionAbortController.signal : undefined,
+    });
+    if (res.aborted || isStaleSession(epoch) || reqSeq !== listRequestSeq) {
+      return;
+    }
     if (!res.ok) {
       state.returns = [];
       state.activeReturn = null;
@@ -1216,19 +1381,43 @@
       const keepId = state.activeReturn && state.returns.some((r) => r.id === state.activeReturn.id)
         ? state.activeReturn.id
         : state.returns[0].id;
-      await openReturn(keepId, false);
-    } else if (state.returns.length === 0) {
+      await openReturn(keepId, false, { expectedEpoch: epoch, force: true });
+    } else if (autoOpenFirst && state.returns.length === 0) {
       state.activeReturn = null;
       state.draft = null;
       renderAll();
       setStatus("No returns matched filter.", "");
     } else {
+      if (!state.activeReturn && state.returns.length === 0) {
+        setStatus("No returns matched filter.", "");
+      }
       renderAll();
     }
   }
 
-  async function openReturn(returnId, announce) {
-    const res = await apiFetch("./api/v1/returns/" + encodeURIComponent(returnId));
+  async function openReturn(returnId, announce, opts) {
+    const options = opts || {};
+    const epoch = options.expectedEpoch !== undefined ? options.expectedEpoch : sessionEpoch;
+    const force = Boolean(options.force);
+
+    if (!force && state.activeReturn && hasUnsavedEdits()) {
+      if (state.activeReturn.id === returnId) {
+        setStatus("Return " + returnId + " is already open with unsaved edits.", "");
+        return;
+      }
+      if (!confirmDiscardUnsaved("open return " + returnId)) {
+        setStatus("Kept " + state.activeReturn.id + " open (unsaved edits preserved).", "");
+        return;
+      }
+    }
+
+    const reqSeq = ++openRequestSeq;
+    const res = await apiFetch("./api/v1/returns/" + encodeURIComponent(returnId), {
+      signal: sessionAbortController ? sessionAbortController.signal : undefined,
+    });
+    if (res.aborted || isStaleSession(epoch) || reqSeq !== openRequestSeq) {
+      return;
+    }
     if (!res.ok) {
       const msg = extractError(res, "Unable to open return.");
       setStatus(msg, "err");
@@ -1317,9 +1506,13 @@
       const btn = el("button", {
         type: "button",
         className: "screen-btn" + (state.activeScreen === s.code ? " active" : ""),
+        "data-screen-code": s.code,
       });
       btn.appendChild(el("span", { className: "screen-code-tag" }, s.code));
       btn.appendChild(el("span", null, s.title));
+      const dirtyTag = el("span", { className: "screen-unsaved-tag", title: "Unsaved edits" }, "*");
+      dirtyTag.style.display = isScreenDirty(s.code) ? "inline" : "none";
+      btn.appendChild(dirtyTag);
       btn.addEventListener("click", () => switchScreen(s.code));
       els.screenMenu.appendChild(btn);
     }
@@ -1327,13 +1520,13 @@
 
   function updateToolbarButtons() {
     const ret = state.activeReturn;
-    const locked = ret && ret.status === "review_ready";
-    const editableScreen = ["1", "2", "W2", "12", "20"].includes(state.activeScreen);
+    const locked = Boolean(ret && ret.status === "review_ready");
+    const editableScreen = EDITABLE_SCREENS.includes(state.activeScreen);
     const canPractice = Boolean(state.actor && state.actor.can_access_practice);
 
     els.btnNewReturn.disabled = !canPractice;
     els.btnSaveScreen.disabled = !(ret && editableScreen && !locked);
-    els.btnCalc.disabled = !ret;
+    els.btnCalc.disabled = !(ret && !locked);
     els.btnDiag.disabled = !ret;
     els.btnReviewReady.disabled = !(ret && !locked);
     els.btnReopen.disabled = !(ret && ret.status !== "in_progress");
@@ -1346,6 +1539,8 @@
       els.bannerName.textContent = "";
       els.bannerStatus.style.display = "none";
       els.bannerDirty.style.display = "none";
+      els.bannerUnsaved.style.display = "none";
+      els.bannerUnsaved.textContent = "";
       els.bannerMeta.textContent = "";
       return;
     }
@@ -1358,6 +1553,14 @@
     els.bannerDirty.style.display = "inline-block";
     els.bannerDirty.className = "badge " + (ret.dirty ? "badge-dirty" : "badge-clean");
     els.bannerDirty.textContent = ret.dirty ? "Recalc Needed" : "Calculated";
+    const dirtyScreens = getDirtyScreens();
+    if (dirtyScreens.length > 0) {
+      els.bannerUnsaved.style.display = "inline-block";
+      els.bannerUnsaved.textContent = "Unsaved: " + dirtyScreens.join(", ");
+    } else {
+      els.bannerUnsaved.style.display = "none";
+      els.bannerUnsaved.textContent = "";
+    }
     els.bannerMeta.textContent =
       "TY " + ret.tax_year + " · v" + ret.version + " · Preparer: " + (ret.assigned_preparer_name || ret.assigned_preparer_id || "—");
   }
@@ -1392,7 +1595,7 @@
     }
 
     const locked = state.activeReturn.status === "review_ready";
-    if (locked && ["1", "2", "W2", "12", "20"].includes(state.activeScreen)) {
+    if (locked && EDITABLE_SCREENS.includes(state.activeScreen)) {
       const lockNotice = el("div", { className: "notice-box success" });
       lockNotice.textContent =
         "This return is marked Review Ready (read-only). Click 'Reopen Return' in the toolbar to unlock data entry screens for edits.";
@@ -1422,7 +1625,7 @@
     const bindText = (key, extraClass, maxLen) => {
       const inp = el("input", { type: "text", className: extraClass || "", disabled: locked, maxlength: maxLen });
       inp.value = d[key] || "";
-      inp.addEventListener("input", () => { d[key] = inp.value; });
+      inp.addEventListener("input", () => { d[key] = inp.value; updateUnsavedIndicators(); });
       return inp;
     };
 
@@ -1444,7 +1647,7 @@
     for (const [val, label] of fsOptions) {
       fsSel.appendChild(el("option", { value: val, selected: d.filing_status === val }, label));
     }
-    fsSel.addEventListener("change", () => { d.filing_status = fsSel.value; });
+    fsSel.addEventListener("change", () => { d.filing_status = fsSel.value; updateUnsavedIndicators(); });
     grid.appendChild(makeField("Filing Status *", fsSel));
     grid.appendChild(makeField("Email (*.example)", bindText("email")));
     grid.appendChild(makeField("Phone (555-01XX)", bindText("phone", "mono")));
@@ -1468,7 +1671,7 @@
     card.appendChild(el("div", { className: "section-title" }, "Preparer Notes"));
     const notesEl = el("textarea", { rows: 2, disabled: locked });
     notesEl.value = d.notes || "";
-    notesEl.addEventListener("input", () => { d.notes = notesEl.value; });
+    notesEl.addEventListener("input", () => { d.notes = notesEl.value; updateUnsavedIndicators(); });
     card.appendChild(makeField("Internal Workpaper Notes", notesEl));
 
     const bar = el("div", { className: "actions-bar" });
@@ -1497,6 +1700,7 @@
         child_tax_credit_eligible: true,
       });
       renderActiveScreen();
+      updateUnsavedIndicators();
     });
     head.appendChild(addBtn);
     card.appendChild(head);
@@ -1520,7 +1724,7 @@
           const td = el("td");
           const inp = el("input", { type: "text", className: cls || "", disabled: locked, style: "width:" + width });
           inp.value = dep[key] !== undefined && dep[key] !== null ? String(dep[key]) : "";
-          inp.addEventListener("input", () => { dep[key] = inp.value; });
+          inp.addEventListener("input", () => { dep[key] = inp.value; updateUnsavedIndicators(); });
           td.appendChild(inp);
           return td;
         };
@@ -1532,13 +1736,13 @@
         const mosTd = el("td");
         const mosInp = el("input", { type: "number", min: 0, max: 12, disabled: locked, style: "width:48px" });
         mosInp.value = String(dep.months_in_home ?? 12);
-        mosInp.addEventListener("input", () => { dep.months_in_home = Number(mosInp.value); });
+        mosInp.addEventListener("input", () => { dep.months_in_home = Number(mosInp.value); updateUnsavedIndicators(); });
         mosTd.appendChild(mosInp);
         tr.appendChild(mosTd);
 
         const ctcTd = el("td", { style: "text-align:center" });
         const ctcChk = el("input", { type: "checkbox", checked: Boolean(dep.child_tax_credit_eligible), disabled: locked });
-        ctcChk.addEventListener("change", () => { dep.child_tax_credit_eligible = ctcChk.checked; });
+        ctcChk.addEventListener("change", () => { dep.child_tax_credit_eligible = ctcChk.checked; updateUnsavedIndicators(); });
         ctcTd.appendChild(ctcChk);
         tr.appendChild(ctcTd);
 
@@ -1547,6 +1751,7 @@
         delBtn.addEventListener("click", () => {
           deps.splice(idx, 1);
           renderActiveScreen();
+          updateUnsavedIndicators();
         });
         delTd.appendChild(delBtn);
         tr.appendChild(delTd);
@@ -1597,6 +1802,7 @@
       });
       state.activeW2Index = w2s.length - 1;
       renderActiveScreen();
+      updateUnsavedIndicators();
     });
     head.appendChild(addBtn);
     card.appendChild(head);
@@ -1623,7 +1829,7 @@
       const bindW2 = (key, cls, maxLen) => {
         const inp = el("input", { type: "text", className: cls || "", disabled: locked, maxlength: maxLen });
         inp.value = w2[key] || "";
-        inp.addEventListener("input", () => { w2[key] = inp.value; });
+        inp.addEventListener("input", () => { w2[key] = inp.value; updateUnsavedIndicators(); });
         return inp;
       };
 
@@ -1664,6 +1870,7 @@
         w2s.splice(state.activeW2Index, 1);
         state.activeW2Index = Math.max(0, state.activeW2Index - 1);
         renderActiveScreen();
+        updateUnsavedIndicators();
       });
       bar.appendChild(delBtn);
     }
@@ -1685,7 +1892,7 @@
     const bindNum = (key) => {
       const inp = el("input", { type: "text", className: "num", disabled: locked });
       inp.value = d[key] || "0.00";
-      inp.addEventListener("input", () => { d[key] = inp.value; });
+      inp.addEventListener("input", () => { d[key] = inp.value; updateUnsavedIndicators(); });
       return inp;
     };
     grid.appendChild(makeField("Line 2b — Taxable Interest ($)", bindNum("taxable_interest")));
@@ -1712,7 +1919,7 @@
     const bindNum = (key) => {
       const inp = el("input", { type: "text", className: "num", disabled: locked });
       inp.value = d[key] || "0.00";
-      inp.addEventListener("input", () => { d[key] = inp.value; });
+      inp.addEventListener("input", () => { d[key] = inp.value; updateUnsavedIndicators(); });
       return inp;
     };
 
@@ -1725,7 +1932,7 @@
     ]) {
       methodSel.appendChild(el("option", { value: val, selected: d.deduction_method === val }, label));
     }
-    methodSel.addEventListener("change", () => { d.deduction_method = methodSel.value; });
+    methodSel.addEventListener("change", () => { d.deduction_method = methodSel.value; updateUnsavedIndicators(); });
     grid.appendChild(makeField("Deduction Election", methodSel, "span-2"));
     grid.appendChild(makeField("IRA Deduction Adjustment ($)", bindNum("ira_deduction")));
     grid.appendChild(makeField("HSA Deduction Adjustment ($)", bindNum("hsa_deduction")));
@@ -1751,12 +1958,13 @@
 
   function renderScreen90() {
     const ret = state.activeReturn;
+    const locked = ret.status === "review_ready";
     const c = ret.calculation || {};
     const lines = c.lines || {};
     const card = el("div", { className: "screen-card" });
     const head = el("div", { className: "screen-card-head" });
     head.appendChild(el("h2", null, "Screen 90 (CALC) — Simulated Form 1040 Calculation Summary"));
-    const calcBtn = el("button", { type: "button", className: "tb-btn primary" }, "Recalculate Now (Ctrl+V)");
+    const calcBtn = el("button", { type: "button", className: "tb-btn primary", disabled: locked }, "Recalculate Now (Ctrl+V)");
     calcBtn.addEventListener("click", () => calculateReturn());
     head.appendChild(calcBtn);
     card.appendChild(head);
@@ -1974,8 +2182,14 @@
     const ret = state.activeReturn;
     if (!ret || !state.draft) return;
     const code = state.activeScreen;
-    if (!["1", "2", "W2", "12", "20"].includes(code)) return;
+    if (!EDITABLE_SCREENS.includes(code)) return;
+    if (ret.status === "review_ready") {
+      setStatus("Return " + ret.id + " is Review Ready (read-only). Reopen it before saving.", "err");
+      return;
+    }
 
+    const epoch = sessionEpoch;
+    const returnId = ret.id;
     let payload;
     if (code === "2") payload = { dependents: state.draft["2"], expected_version: ret.version };
     else if (code === "W2") payload = { w2s: state.draft["W2"], expected_version: ret.version };
@@ -1983,45 +2197,71 @@
 
     setStatus("Saving Screen " + code + "...", "");
     const res = await apiFetch(
-      "./api/v1/returns/" + encodeURIComponent(ret.id) + "/screens/" + encodeURIComponent(code),
+      "./api/v1/returns/" + encodeURIComponent(returnId) + "/screens/" + encodeURIComponent(code),
       { method: "PUT", body: JSON.stringify(payload) }
     );
+    if (res.aborted || isStaleSession(epoch)) return;
+    if (!state.activeReturn || state.activeReturn.id !== returnId) return;
     if (!res.ok) {
       setStatus(extractError(res, "Save failed."), "err");
       return;
     }
-    state.activeReturn = res.data;
-    state.draft = deepClone(res.data.screens);
-    await loadReturns(false);
-    setStatus("Saved Screen " + code + " (v" + res.data.version + "). Press Ctrl+V to recalculate.", "ok");
+    applyServerReturn(res.data, [code]);
+    const remainingDirty = getDirtyScreens();
+    await loadReturns(false, epoch);
+    if (isStaleSession(epoch)) return;
+    if (remainingDirty.length > 0) {
+      setStatus(
+        "Saved Screen " + code + " (v" + res.data.version + "). Unsaved edits remain on Screen(s): " + remainingDirty.join(", ") + ".",
+        "ok"
+      );
+    } else {
+      setStatus("Saved Screen " + code + " (v" + res.data.version + "). Press Ctrl+V to recalculate.", "ok");
+    }
   }
 
   async function calculateReturn() {
     const ret = state.activeReturn;
     if (!ret) return;
-    setStatus("Calculating simulated Form 1040 for " + ret.id + "...", "");
+    if (ret.status === "review_ready") {
+      setStatus("Return " + ret.id + " is Review Ready (read-only). Reopen it before recalculating.", "err");
+      return;
+    }
+    if (!guardUnsavedEdits("calculating")) return;
+
+    const epoch = sessionEpoch;
+    const returnId = ret.id;
+    setStatus("Calculating simulated Form 1040 for " + returnId + "...", "");
     const res = await apiFetch(
-      "./api/v1/returns/" + encodeURIComponent(ret.id) + "/calculate",
+      "./api/v1/returns/" + encodeURIComponent(returnId) + "/calculate",
       { method: "POST" }
     );
+    if (res.aborted || isStaleSession(epoch)) return;
+    if (!state.activeReturn || state.activeReturn.id !== returnId) return;
     if (!res.ok) {
       setStatus(extractError(res, "Calculation failed."), "err");
       return;
     }
-    state.activeReturn = res.data;
-    state.draft = deepClone(res.data.screens);
+    applyServerReturn(res.data, []);
     state.activeScreen = "90";
-    await loadReturns(false);
-    setStatus("Calculated " + ret.id + " — viewing Screen 90 (Simulated Form 1040).", "ok");
+    await loadReturns(false, epoch);
+    if (isStaleSession(epoch)) return;
+    setStatus("Calculated " + returnId + " — viewing Screen 90 (Simulated Form 1040).", "ok");
   }
 
   async function markReviewReady(notes) {
     const ret = state.activeReturn;
     if (!ret) return;
+    if (!guardUnsavedEdits("marking Review Ready")) return;
+
+    const epoch = sessionEpoch;
+    const returnId = ret.id;
     const res = await apiFetch(
-      "./api/v1/returns/" + encodeURIComponent(ret.id) + "/review-ready",
+      "./api/v1/returns/" + encodeURIComponent(returnId) + "/review-ready",
       { method: "POST", body: JSON.stringify({ notes: notes || "" }) }
     );
+    if (res.aborted || isStaleSession(epoch)) return;
+    if (!state.activeReturn || state.activeReturn.id !== returnId) return;
     if (!res.ok) {
       setStatus(extractError(res, "Cannot mark Review Ready."), "err");
       if (res.data && res.data.error && res.data.error.code === "blocking_diagnostics") {
@@ -2030,56 +2270,79 @@
       }
       return;
     }
-    state.activeReturn = res.data;
-    state.draft = deepClone(res.data.screens);
+    applyServerReturn(res.data, []);
     state.activeScreen = "99";
-    await loadReturns(false);
-    setStatus("Return " + ret.id + " marked Review Ready.", "ok");
+    await loadReturns(false, epoch);
+    if (isStaleSession(epoch)) return;
+    setStatus("Return " + returnId + " marked Review Ready.", "ok");
   }
 
   async function reopenReturn() {
     const ret = state.activeReturn;
     if (!ret) return;
+    if (!guardUnsavedEdits("reopening the return")) return;
+
+    const epoch = sessionEpoch;
+    const returnId = ret.id;
     const res = await apiFetch(
-      "./api/v1/returns/" + encodeURIComponent(ret.id) + "/reopen",
+      "./api/v1/returns/" + encodeURIComponent(returnId) + "/reopen",
       { method: "POST", body: JSON.stringify({ reason: "Reopened from Drake desktop UI." }) }
     );
+    if (res.aborted || isStaleSession(epoch)) return;
+    if (!state.activeReturn || state.activeReturn.id !== returnId) return;
     if (!res.ok) {
       setStatus(extractError(res, "Reopen failed."), "err");
       return;
     }
-    state.activeReturn = res.data;
-    state.draft = deepClone(res.data.screens);
-    await loadReturns(false);
-    setStatus("Return " + ret.id + " reopened for editing.", "ok");
+    applyServerReturn(res.data, []);
+    await loadReturns(false, epoch);
+    if (isStaleSession(epoch)) return;
+    setStatus("Return " + returnId + " reopened for editing.", "ok");
   }
 
   async function resetEmulator() {
+    if (!confirmDiscardUnsaved("reset the emulator seed")) return;
+    const epoch = sessionEpoch;
     setStatus("Resetting Drake emulator to deterministic seed...", "");
     const res = await fetch("./_emulator/reset", { method: "POST" });
+    if (isStaleSession(epoch)) return;
     if (!res.ok) {
       setStatus("Reset failed (" + res.status + ").", "err");
       return;
     }
-    const targetUser = (state.actor && state.actor.user_id) || BOOTSTRAP.defaultUser;
-    await bootAsUser(targetUser);
-    setStatus("Emulator reset to deterministic world seed.", "ok");
+    const targetUser = (state.actor && state.actor.user_id) || state.selectedUserId || BOOTSTRAP.defaultUser;
+    const bootPromise = bootAsUser(targetUser);
+    const resetEpoch = sessionEpoch;
+    await bootPromise;
+    if (!isStaleSession(resetEpoch)) {
+      setStatus("Emulator reset to deterministic world seed.", "ok");
+    }
   }
 
   function openNewReturnModal() {
     els.newReturnForm.reset();
+    setNewReturnError("");
+    els.btnSubmitNewReturn.disabled = false;
     els.modal.classList.add("open");
     document.getElementById("nr-first").focus();
   }
 
   function closeNewReturnModal() {
+    setNewReturnError("");
+    els.btnSubmitNewReturn.disabled = false;
     els.modal.classList.remove("open");
   }
 
   // Wire up events
   els.preparerSelect.addEventListener("change", () => {
     const nextUser = els.preparerSelect.value;
-    if (nextUser) bootAsUser(nextUser);
+    if (!nextUser) return;
+    if (hasUnsavedEdits() && !confirmDiscardUnsaved("switch preparer to " + nextUser)) {
+      els.preparerSelect.value = (state.actor && state.actor.user_id) || state.selectedUserId || "";
+      setStatus("Preparer switch cancelled — unsaved edits preserved.", "");
+      return;
+    }
+    bootAsUser(nextUser);
   });
 
   els.returnFilter.addEventListener("input", () => loadReturns(false));
@@ -2106,6 +2369,9 @@
 
   els.newReturnForm.addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    if (els.btnSubmitNewReturn.disabled) return;
+    setNewReturnError("");
+    const epoch = sessionEpoch;
     const payload = {
       first_name: document.getElementById("nr-first").value.trim(),
       last_name: document.getElementById("nr-last").value.trim(),
@@ -2117,17 +2383,38 @@
       state: document.getElementById("nr-state").value.trim().toUpperCase(),
       zip_code: document.getElementById("nr-zip").value.trim(),
     };
-    const res = await apiFetch("./api/v1/returns", { method: "POST", body: JSON.stringify(payload) });
+    els.btnSubmitNewReturn.disabled = true;
+    let res;
+    try {
+      res = await apiFetch("./api/v1/returns", { method: "POST", body: JSON.stringify(payload) });
+    } finally {
+      els.btnSubmitNewReturn.disabled = false;
+    }
+    if (res.aborted || isStaleSession(epoch)) return;
     if (!res.ok) {
-      setStatus(extractError(res, "Unable to create return."), "err");
+      const msg = extractError(res, "Unable to create return.");
+      setNewReturnError(msg);
+      setStatus(msg, "err");
       return;
     }
+    const keepCurrentDirty = hasUnsavedEdits();
+    els.newReturnForm.reset();
     closeNewReturnModal();
-    state.activeReturn = res.data;
-    state.draft = deepClone(res.data.screens);
-    state.activeScreen = "1";
-    await loadReturns(false);
-    setStatus("Created return " + res.data.id + ".", "ok");
+    if (!keepCurrentDirty) {
+      state.activeReturn = res.data;
+      state.draft = deepClone(res.data.screens);
+      state.activeScreen = "1";
+    }
+    await loadReturns(false, epoch);
+    if (isStaleSession(epoch)) return;
+    if (keepCurrentDirty) {
+      setStatus(
+        "Created return " + res.data.id + ". Kept current return open to preserve unsaved edits.",
+        "ok"
+      );
+    } else {
+      setStatus("Created return " + res.data.id + ".", "ok");
+    }
   });
 
   // Keyboard shortcuts (Drake-style keyboard-first workflow)
@@ -2136,6 +2423,9 @@
       if (els.modal.classList.contains("open")) {
         closeNewReturnModal();
       }
+      return;
+    }
+    if (els.modal.classList.contains("open")) {
       return;
     }
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") {

@@ -461,3 +461,6 @@ def seed_drake(ctx: ProviderContext) -> None:
         record["calculation"] = calculation
         record["diagnostics"] = calc.evaluate_diagnostics(record, calculation)
         returns_coll.put(record)
+
+    seqs = ctx.store.meta.setdefault("return_seq_by_year", {})
+    seqs[str(tax_year)] = max(int(seqs.get(str(tax_year), 0)), len(taxpayers))
