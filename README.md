@@ -53,6 +53,9 @@ The [RDP guide](docs/howto/desktop.md) covers the optional xrdp desktop, latency
 and disconnect tests. The [portfolio guide](docs/howto/portfolio.md) maps the
 `portfolio` profile to the data collectors it supports.
 
+Use the [native client guide](docs/howto/native-clients.md) to connect a TN5250
+or TN3270 client to the LIS, or run Bloomberg Python SDK requests against the local hub.
+
 ### 2. Run in Docker with real vendor hostnames
 
 ```bash

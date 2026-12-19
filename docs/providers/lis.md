@@ -182,7 +182,18 @@ to `localStorage`/`sessionStorage`).
 | `verify_results` | `{"order_id", "verifier_id"?, "comments"?}` | Verifies and releases final results (`result.final` webhook). |
 | `trigger_critical_value` | `{"order_id", "test_code"?, "value"?, "instrument_id"?}` | Posts a panic value crossing critical thresholds and triggers `critical_value.detected`. |
 
+## Native terminal clients
+
+Enable [native TN5250 and TN3270 listeners](../howto/native-clients.md#lis-terminals)
+to use the same orders, results, custody records and actions as the browser. The
+listeners use loopback only and are off by default. Each connection signs in with
+its own synthetic LIS API key. Display, navigation and entry use a single 60-character
+input field on a 24 by 80 CP037 screen.
+
 ## Known gaps
+
+- Terminal support covers basic TN3270 and TN5250 display sessions. Extended
+  TN3270E, printer sessions, host OS commands, TLS and automatic sign-on are omitted.
 
 - Single synthetic tenant (*Halcyon Advisory Group*); no multi-lab billing/CPT claims, reflex-test auto-ordering, or send-out reference lab routing.
 - HL7v2 parser covers `ORM^O01` (`NW`/`CA`) and `ORU^R01` with standard delimiters (`|^~\&`); no `QBP`/`RSP` query messages, repeating field escape decoding, or TLS on the loopback MLLP listener.

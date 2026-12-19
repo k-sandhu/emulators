@@ -123,13 +123,21 @@ Registered as `custom-full` (`matchesOfficial: false`) in
 `bloomberg://watchlist`), and 1 prompt (`equity_research_brief`) over authenticated
 HTTP.
 
-## Simulated Subset & Known Gaps
+## Native Python SDK
+
+The [offline BLPAPI session](../howto/native-clients.md#bloomberg-python-sdk)
+uses Bloomberg's installed Python and C++ libraries for services, requests, events
+and messages. Reference data, historical data and subscription reads use the same
+HTTP security and history routes as the desktop, including delegated access checks,
+the request journal, injected faults and price actions.
+
+## Known gaps
 
 This provider implements a focused, synthetic desktop terminal subset (`DES`, `GP`, `HP`,
 `MON`, `SECF`, `HISTORY`, `HELP`) for US Equities only. Deliberate gaps include:
 
-- **No Bloomberg proprietary wire protocols:** Does not implement BLPAPI, B-PIPE, SAPI,
-  or binary TCP sessions; all API access is JSON over HTTP/REST and MCP JSON-RPC.
+- **Session transport** uses a synchronous Python adapter. There is no Bloomberg
+  Desktop API listener on port 8194, B-PIPE, Server API, or independent C++/Java transport.
 - **No real-time tick streaming:** Quotes and charts are deterministic request/response
   snapshots (mutated only via `set_price`); no WebSockets or intraday tick streams.
 - **US Equities only:** Only `US Equity` (`NYSE`, `USD`) listings for Halcyon and its

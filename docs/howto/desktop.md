@@ -90,11 +90,16 @@ docker compose -f compose.desktop.yml down
 Removing the stack discards in-memory provider data. Clear the temporary variable
 afterwards with `Remove-Item Env:RDP_PASSWORD` in PowerShell or `unset RDP_PASSWORD` in Bash.
 
+## Direct client connections
+
+See [Native clients](native-clients.md) for TN5250 and TN3270 Telnet sockets and
+the Bloomberg Python SDK adapter. Each terminal uses its own interactive session.
+RDP remains available for testing browser workflows with transport delays.
+
 ## Scope
 
 These are local workflow simulations. The tax engines use illustrative calculations
-and cannot transmit filings. The lab screens emulate interaction patterns from 5250
-and 3270 terminals. They do not implement TN5250, TN3270, IBM i or z/OS host protocols.
-The market screen uses synthetic data and a command subset. It does not provide BLPAPI.
+and cannot transmit filings. The lab application runs locally without an IBM host.
+The market screen uses synthetic data and a command subset.
 RDP is a real remote session displaying the browser applications. No proprietary
 Windows binaries are installed. Drive and clipboard forwarding are disabled.
