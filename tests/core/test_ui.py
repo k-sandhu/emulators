@@ -53,11 +53,10 @@ async def test_ui_shell_and_static_assets(client: httpx.AsyncClient) -> None:
     assert js.status_code == 200
     assert "javascript" in js.headers["content-type"]
 
-    # Path traversal must be rejected
-    bad = await client.get("/_emulator/ui/assets/..%2Fhub.py")
-    assert bad.status_code in (400, 404)
-    missing = await client.get("/_emulator/ui/assets/does-not-exist.js")
-    assert missing.status_code == 404
+    # Only exact names of packaged assets are valid on all host platforms.
+    for name in ("..%2Fhub.py", "..%5Chub.py", "dir%5Capp.js", "does-not-exist.js"):
+        missing = await client.get(f"/_emulator/ui/assets/{name}")
+        assert missing.status_code == 404
 
 
 async def test_overview_world_and_cross_provider_search(

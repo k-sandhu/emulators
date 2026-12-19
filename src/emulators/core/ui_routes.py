@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from importlib.resources import files
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from starlette.requests import Request
@@ -44,6 +45,15 @@ def _bool_param(request: Request, name: str) -> bool:
 def ui_routes(hub: EmulatorHub) -> list[Route]:
     """Build all ``/_emulator/ui`` and ``/_emulator/ui/api/*`` routes for ``hub``."""
     ui_root = files("emulators.core").joinpath("ui")
+    # Resolve only the flat set of packaged assets. Request data is a lookup
+    # key, never a filesystem path on the host.
+    assets = {
+        item.name: item
+        for item in ui_root.joinpath("assets").iterdir()
+        if item.is_file()
+        and not (isinstance(item, Path) and item.is_symlink())
+        and Path(item.name).suffix in _MEDIA_TYPES
+    }
 
     async def index_html(_request: Request) -> Response:
         content = ui_root.joinpath("index.html").read_text(encoding="utf-8")
@@ -59,19 +69,16 @@ def ui_routes(hub: EmulatorHub) -> list[Route]:
         )
 
     async def asset(request: Request) -> Response:
-        rel = request.path_params.get("asset_path", "")
-        if not rel or ".." in rel.split("/") or rel.startswith("/"):
-            return JSONResponse({"error": "invalid asset path"}, status_code=400)
-        parts = [p for p in rel.split("/") if p]
-        target = ui_root.joinpath("assets", *parts)
+        target = assets.get(request.path_params.get("asset_path", ""))
+        if target is None:
+            return JSONResponse({"error": "asset not found"}, status_code=404)
         try:
             data = target.read_bytes()
-        except (FileNotFoundError, IsADirectoryError, OSError):
+        except OSError:
             return JSONResponse({"error": "asset not found"}, status_code=404)
-        ext = "." + parts[-1].rsplit(".", 1)[-1].lower() if "." in parts[-1] else ""
         return Response(
             data,
-            media_type=_MEDIA_TYPES.get(ext, "application/octet-stream"),
+            media_type=_MEDIA_TYPES[Path(target.name).suffix],
             headers={"Cache-Control": "no-cache"},
         )
 

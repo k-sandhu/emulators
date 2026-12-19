@@ -7,7 +7,6 @@ import re
 import shlex
 import unicodedata
 from dataclasses import dataclass
-from io import StringIO
 from typing import Any
 
 import httpx
@@ -250,36 +249,6 @@ def _first_order_id(data: dict[str, Any] | None) -> str | None:
     if isinstance(items, list) and items and isinstance(items[0], dict) and items[0].get("order_id"):
         return str(items[0]["order_id"])
     return None
-
-
-def _split_tokens(raw: str) -> list[str]:
-    """Allow unquoted free text, but never absorb an ID after a closing quote."""
-    stream = StringIO(raw)
-    lexer = shlex.shlex(stream, posix=True)
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    tokens: list[str] = []
-    free_text = False
-    start = 0
-    for token in lexer:
-        # shlex decodes quotes. Keep the original span to distinguish notes=ok
-        # from notes="ok" even when the quoted text is only one word.
-        end = stream.tell()
-        spelling = raw[start:end].strip()
-        start = end
-        key, sep, _ = token.partition("=")
-        if free_text and not sep:
-            if _LOOKUP_PREFIX_RE.match(token) or _DIGITS_RE.fullmatch(token):
-                raise ValueError("Ambiguous target in unquoted text")
-            tokens[-1] += " " + token
-            continue
-        tokens.append(token)
-        free_text = bool(
-            sep
-            and key.lower() in ("notes", "comments")
-            and not spelling.partition("=")[2].startswith(("'", '"'))
-        )
-    return tokens
 
 
 def _parse_kv_and_args(tokens: list[str]) -> tuple[list[str], dict[str, str]]:
@@ -853,9 +822,9 @@ class PanelSession:
             return self._render()
 
         try:
-            tokens = _split_tokens(cmd)
+            tokens = shlex.split(cmd)
         except ValueError:
-            self._set_status("[VAL]", "Check quotes. Put IDs before free text or quote notes/comments.")
+            self._set_status("[VAL]", "Check quotes. Quote multi-word notes and comments.")
             return self._render()
         head = tokens[0].upper()
         rest = tokens[1:]
@@ -1871,7 +1840,7 @@ class PanelSession:
             "",
             "Commands (all require YES confirmation before POST):",
             "  GO                                (verify using API key actor)",
-            "  by=p035 comments=Reviewed         (override verifier/comments)",
+            "  by=p035 comments=Reviewed         (quote multi-word comments)",
             "  VFY <order_id|ACC-...> [by=...] [comments=...]",
             "",
             "Other: RES=Results  DET=Order Detail  WRK=Worklist",

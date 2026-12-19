@@ -288,7 +288,7 @@ async def test_mutations_require_confirmation_and_persist(make_hub):
         # Verify order with confirmation.
         _assert_panel(await session.handle(Aid("F9")), hidden=False)
         conf_vfy = _assert_panel(
-            await session.handle(Aid("ENTER", "by=p035 comments=Reviewed critical K")),
+            await session.handle(Aid("ENTER", 'by=p035 comments="Reviewed critical K"')),
             hidden=False,
         )
         assert "VERIFY & RELEASE FINAL" in _text(conf_vfy)
@@ -587,7 +587,7 @@ async def test_created_and_custom_internal_ids_and_aliquot_receive(make_hub):
         assert "tube-9001" in _text(by_custom_spec)
 
         conf_custom_rcv = _assert_panel(
-            await session.handle(Aid("ENTER", "RCV tube-9001 cond=acceptable")),
+            await session.handle(Aid("ENTER", 'RCV "notes=tube check" tube-9001 cond=acceptable')),
             hidden=False,
         )
         assert "POST v1/specimens/tube-9001/receive" in _text(conf_custom_rcv)
@@ -602,7 +602,7 @@ async def test_created_and_custom_internal_ids_and_aliquot_receive(make_hub):
             )
         ).status_code == 201
         conf_custom_vfy = _assert_panel(
-            await session.handle(Aid("ENTER", "VFY req-9001 by=p035")),
+            await session.handle(Aid("ENTER", "VFY comments=ok req-9001 by=p035")),
             hidden=False,
         )
         assert "POST v1/orders/req-9001/verify" in _text(conf_custom_vfy)
@@ -649,7 +649,7 @@ async def test_accented_latin1_text_preserved_with_cp037_safety(make_hub):
         # Accented verification comment survives confirmation display and API persistence.
         _assert_panel(await session.handle(Aid("F9")), hidden=False)
         conf = _assert_panel(
-            await session.handle(Aid("ENTER", "by=p035 comments=V\u00e9rifi\u00e9 par Ren\u00e9e")),
+            await session.handle(Aid("ENTER", 'by=p035 comments="V\u00e9rifi\u00e9 par Ren\u00e9e"')),
             hidden=False,
         )
         assert "V\u00e9rifi\u00e9 par Ren\u00e9e" in _text(conf)
@@ -677,6 +677,7 @@ async def test_quoted_note_does_not_consume_a_different_target(make_hub, mode: s
         for command, target in (
             (f'RCV notes="tube check" {second["specimen_id"]}', f"specimens/{second['specimen_id']}/receive"),
             (f'VFY comments="ok" {second["id"]}', f"orders/{second['id']}/verify"),
+            (f"VFY comments=ok {second['id']}", f"orders/{second['id']}/verify"),
         ):
             await session.handle(Aid("ENTER", first["id"]))
             panel = _assert_panel(await session.handle(Aid("ENTER", command)))
@@ -684,7 +685,7 @@ async def test_quoted_note_does_not_consume_a_different_target(make_hub, mode: s
             await session.handle(Aid("F12"))
 
         await session.handle(Aid("ENTER", first["id"]))
-        for command in ('RCV notes="unclosed', f"VFY comments=ok {second['id']}"):
+        for command in ('RCV notes="unclosed', "VFY comments='unclosed"):
             panel = _assert_panel(await session.handle(Aid("ENTER", command)))
             assert "Check quotes" in _text(panel)
             assert "CONFIRMATION REQUIRED" not in _text(panel)
