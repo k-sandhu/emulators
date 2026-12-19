@@ -660,6 +660,37 @@ async def test_accented_latin1_text_preserved_with_cp037_safety(make_hub):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["5250", "3270"])
+async def test_quoted_note_does_not_consume_a_different_target(make_hub, mode: str) -> None:
+    hub = make_hub("lis")
+    async with _uncred_client(hub) as client:
+        orders = []
+        for patient in ("p018", "p019"):
+            response = await client.post(
+                "v1/orders", headers=API_KEY_HEADER, json={"patient_mrn": patient, "panels": ["CBC"]}
+            )
+            assert response.status_code == 201
+            orders.append(response.json())
+        first, second = orders
+        session = PanelSession(client, mode)
+        await _sign_on(session)
+        for command, target in (
+            (f'RCV notes="tube check" {second["specimen_id"]}', f"specimens/{second['specimen_id']}/receive"),
+            (f'VFY comments="ok" {second["id"]}', f"orders/{second['id']}/verify"),
+        ):
+            await session.handle(Aid("ENTER", first["id"]))
+            panel = _assert_panel(await session.handle(Aid("ENTER", command)))
+            assert f"POST v1/{target}" in _text(panel)
+            await session.handle(Aid("F12"))
+
+        await session.handle(Aid("ENTER", first["id"]))
+        for command in ('RCV notes="unclosed', f"VFY comments=ok {second['id']}"):
+            panel = _assert_panel(await session.handle(Aid("ENTER", command)))
+            assert "Check quotes" in _text(panel)
+            assert "CONFIRMATION REQUIRED" not in _text(panel)
+
+
+@pytest.mark.asyncio
 async def test_no_unwanted_mutation_after_signoff_or_error_and_reset(make_hub):
     hub = make_hub("lis")
     async with _uncred_client(hub) as client:
