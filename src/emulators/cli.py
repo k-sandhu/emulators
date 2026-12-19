@@ -27,7 +27,10 @@ DEFAULT_HTTPS_PORT = 44443
 
 def _env_int(name: str, default: int) -> int:
     value = os.environ.get(name)
-    return int(value) if value else default
+    # Kubernetes service links can inject transport URLs into port variables.
+    if not value or value.startswith(("tcp://", "udp://", "sctp://")):
+        return default
+    return int(value)
 
 
 def _hub(args: argparse.Namespace) -> Any:

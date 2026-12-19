@@ -69,11 +69,15 @@ def register(app: FastAPI, ctx: ProviderContext) -> None:
     @app.get("/oauth/authorize")
     @app.get("/oauth")
     async def oauth_authorize(request: Request) -> Response:
-        return m_oauth.authorize(ctx, request, openid=False)
+        return m_oauth.authorize(ctx, request, flow="v2")
+
+    @app.get("/oauth/v2_user/authorize")
+    async def oauth_user_authorize(request: Request) -> Response:
+        return m_oauth.authorize(ctx, request, flow="v2_user")
 
     @app.get("/openid/connect/authorize")
     async def openid_authorize(request: Request) -> Response:
-        return m_oauth.authorize(ctx, request, openid=True)
+        return m_oauth.authorize(ctx, request, flow="openid")
 
     @app.get("/.well-known/openid-configuration")
     async def openid_configuration(request: Request) -> Response:

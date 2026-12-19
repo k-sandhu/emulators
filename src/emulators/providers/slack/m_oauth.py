@@ -1,4 +1,4 @@
-"""OAuth v2 (install), Sign in with Slack (OpenID Connect) and the auth.* / api.test methods."""
+"""OAuth v2 install and user flows, Sign in with Slack, and auth.* / api.test methods."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import hashlib
 import html
 import re
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlencode
 
 from fastapi import Request
@@ -29,6 +29,7 @@ from emulators.providers.slack.util import WORKSPACE_DOMAIN, digits_from
 
 ROTATION_TTL = timedelta(hours=12)
 OIDC_SCOPES = ("openid", "email", "profile")
+OAuthFlow = Literal["v2", "v2_user", "openid"]
 
 
 def _split_scopes(raw: str | None) -> list[str]:
@@ -66,26 +67,39 @@ def _auth_error(error: OAuthError) -> SlackError:
     return SlackError("invalid_code")
 
 
-def authenticate_app(call: Call) -> tuple[str, dict[str, Any]]:
-    """Client credentials from Basic auth or the form; the seeded app plus any lenient client."""
-    ctx, p = call.ctx, call.params
+def _app_credentials(call: Call) -> tuple[str, str | None]:
+    p = call.params
     basic = basic_credentials(call.request)
     client_id = p.str("client_id") or (basic[0] if basic else None)
     secret = p.str("client_secret") or (basic[1] if basic else None)
     if not client_id:
         raise SlackError("invalid_client_id")
+    return client_id, secret
+
+
+def _authenticate_client(
+    ctx: ProviderContext, client_id: str, secret: str | None, *, public_client: bool = False
+) -> None:
+    """A public exchange skips secret validation only when the client omits the secret."""
+    require_secret = not public_client or secret is not None
     try:
-        ctx.tokens.authenticate_client(client_id, secret)
+        client = ctx.tokens.authenticate_client(client_id, secret, require_secret=require_secret)
     except OAuthError as exc:
         raise _auth_error(exc) from None
-    config = access.app_config(ctx)
-    if not ctx.tokens.lenient_clients and secret != (ctx.tokens.client(client_id) or {}).get("client_secret"):
+    if require_secret and not ctx.tokens.lenient_clients and secret != client.get("client_secret"):
         raise SlackError("bad_client_secret")
-    return client_id, config
 
 
 def _issue_user_tokens(
-    ctx: ProviderContext, client_id: str, config: dict[str, Any], uid: str, scopes: list[str], *, kind: str
+    ctx: ProviderContext,
+    client_id: str,
+    config: dict[str, Any],
+    uid: str,
+    scopes: list[str],
+    *,
+    kind: str,
+    flow: OAuthFlow = "v2",
+    public_client: bool = False,
 ) -> dict[str, Any]:
     """Issue a bot or user access token (rotating when the app opted in); returns wire fields."""
     rotating = bool(config.get("token_rotation")) and kind in (BOT, USER)
@@ -108,7 +122,7 @@ def _issue_user_tokens(
             user_id=uid if kind == USER else None,
             scopes=scopes,
             ttl=None,
-            extra=extra,
+            extra={**extra, "flow": flow, "public_client": public_client},
         )
         out.update(refresh_token=refresh.token, expires_in=int(ROTATION_TTL.total_seconds()))
     return out
@@ -118,20 +132,29 @@ def _team_stub(ctx: ProviderContext) -> dict[str, str]:
     return {"id": access.team_id(ctx), "name": ctx.world.org.name}
 
 
-def _redeem_code(call: Call, client_id: str, *, openid: bool = False) -> Grant:
-    code = call.params.str("code")
-    pending = call.ctx.tokens.resolve(code, "code")
-    if pending is None or bool(pending.extra.get("openid")) != openid:
+def _pending_code(call: Call, flow: OAuthFlow) -> Grant:
+    pending = call.ctx.tokens.resolve(call.params.str("code"), "code")
+    if (
+        pending is None
+        or pending.extra.get("flow", "openid" if pending.extra.get("openid") else "v2") != flow
+    ):
         raise SlackError("invalid_code")
+    return pending
+
+
+def _redeem_code(call: Call, client_id: str, pending: Grant) -> Grant:
     if pending.client_id != client_id:
         raise SlackError("invalid_client_id")
-    if pending.redirect_uri and call.params.str("redirect_uri") != pending.redirect_uri:
+    redirect_uri = call.params.str("redirect_uri")
+    if (
+        pending.redirect_uri or pending.extra.get("flow") == "v2_user"
+    ) and redirect_uri != pending.redirect_uri:
         raise SlackError("bad_redirect_uri")
     try:
         return call.ctx.tokens.redeem_code(
-            code,
+            pending.token,
             client_id=client_id,
-            redirect_uri=call.params.str("redirect_uri"),
+            redirect_uri=redirect_uri,
             code_verifier=call.params.str("code_verifier"),
         )
     except OAuthError as exc:
@@ -141,13 +164,15 @@ def _redeem_code(call: Call, client_id: str, *, openid: bool = False) -> Grant:
 @api("oauth.v2.access", auth=False)
 async def oauth_v2_access(call: Call) -> dict[str, Any]:
     ctx, p = call.ctx, call.params
-    client_id, config = authenticate_app(call)
+    client_id, secret = _app_credentials(call)
+    _authenticate_client(ctx, client_id, secret)
+    config = access.app_config(ctx)
     grant_type = p.str("grant_type", "authorization_code")
     if grant_type == "refresh_token":
-        return _refresh(call, client_id, config)
+        return _refresh(ctx, client_id, config, _pending_refresh(call, config, "v2"))
     if grant_type != "authorization_code":
         raise SlackError("invalid_grant_type")
-    grant = _redeem_code(call, client_id)
+    grant = _redeem_code(call, client_id, _pending_code(call, "v2"))
     uid = grant.extra["slack_user"]
     bot_scopes = list(grant.scopes)
     user_scopes = list(grant.extra.get("user_scopes", []))
@@ -185,29 +210,80 @@ async def oauth_v2_access(call: Call) -> dict[str, Any]:
     return body
 
 
-def _refresh(call: Call, client_id: str, config: dict[str, Any]) -> dict[str, Any]:
-    ctx = call.ctx
+@api("oauth.v2.user.access", auth=False)
+async def oauth_v2_user_access(call: Call) -> dict[str, Any]:
+    ctx, p = call.ctx, call.params
+    client_id, secret = _app_credentials(call)
+    config = access.app_config(ctx)
+    grant_type = p.str("grant_type", "authorization_code")
+    if grant_type == "refresh_token":
+        refresh = _pending_refresh(call, config, "v2_user")
+        _authenticate_user_client(ctx, client_id, secret, public_client=refresh.extra["public_client"])
+        return _refresh(ctx, client_id, config, refresh)
+    if grant_type != "authorization_code":
+        raise SlackError("invalid_grant_type")
+    pending = _pending_code(call, "v2_user")
+    _authenticate_user_client(ctx, client_id, secret, public_client=bool(pending.code_challenge))
+    grant = _redeem_code(call, client_id, pending)
+    uid = grant.extra["slack_user"]
+    scopes = grant.extra["user_scopes"]
+    issued = _issue_user_tokens(
+        ctx, client_id, config, uid, scopes, kind=USER, flow="v2_user", public_client=secret is None
+    )
+    body = _token_response(ctx, config, USER, scopes, issued)
+    body["authed_user"] = {"id": uid, "scope": body["scope"], "token_type": "user", **issued}
+    return body
+
+
+def _authenticate_user_client(
+    ctx: ProviderContext, client_id: str, secret: str | None, *, public_client: bool
+) -> None:
+    if secret is None and not public_client:
+        raise SlackError("bad_client_secret")
+    _authenticate_client(ctx, client_id, secret, public_client=public_client)
+
+
+def _pending_refresh(call: Call, config: dict[str, Any], flow: OAuthFlow) -> Grant:
     if not config.get("token_rotation"):
         raise SlackError("invalid_refresh_token")
-    refresh = ctx.tokens.resolve(call.params.str("refresh_token"), "refresh")
-    if refresh is None:
+    refresh = call.ctx.tokens.resolve(call.params.str("refresh_token"), "refresh")
+    if refresh is None or refresh.extra.get("flow", "v2") != flow:
         raise SlackError("invalid_refresh_token")
-    if refresh.client_id != client_id:
-        raise SlackError("invalid_client_id")
-    ctx.tokens.revoke(refresh.token)
-    extra = refresh.extra
-    kind = extra.get("kind", BOT)
-    uid = extra["slack_user"]
-    issued = _issue_user_tokens(ctx, client_id, config, uid, list(refresh.scopes), kind=kind)
-    body: dict[str, Any] = {
+    return refresh
+
+
+def _token_response(
+    ctx: ProviderContext, config: dict[str, Any], kind: str, scopes: list[str], issued: dict[str, Any]
+) -> dict[str, Any]:
+    return {
         "app_id": config["app_id"],
         "token_type": "user" if kind == USER else "bot",
-        "scope": ",".join(refresh.scopes),
+        "scope": ",".join(scopes),
         **issued,
         "team": _team_stub(ctx),
         "enterprise": None,
         "is_enterprise_install": False,
     }
+
+
+def _refresh(ctx: ProviderContext, client_id: str, config: dict[str, Any], refresh: Grant) -> dict[str, Any]:
+    if refresh.client_id != client_id:
+        raise SlackError("invalid_client_id")
+    extra = refresh.extra
+    kind = extra.get("kind", BOT)
+    uid = extra["slack_user"]
+    issued = _issue_user_tokens(
+        ctx,
+        client_id,
+        config,
+        uid,
+        refresh.scopes,
+        kind=kind,
+        flow=extra.get("flow", "v2"),
+        public_client=extra.get("public_client", False),
+    )
+    ctx.tokens.revoke(refresh.token)
+    body = _token_response(ctx, config, kind, refresh.scopes, issued)
     if kind == BOT:
         body["bot_user_id"] = uid
     return body
@@ -240,8 +316,8 @@ def _login_user(ctx: ProviderContext, hint: str) -> dict[str, Any] | None:
     return user
 
 
-def authorize(ctx: ProviderContext, request: Request, *, openid: bool) -> Response:
-    """``/oauth/v2/authorize`` and ``/openid/connect/authorize``: headless with ``login_hint``."""
+def authorize(ctx: ProviderContext, request: Request, *, flow: OAuthFlow) -> Response:
+    """Share the account picker while storing the grant for the matching token endpoint."""
     q = request.query_params
     client_id = q.get("client_id")
     if not client_id:
@@ -249,13 +325,22 @@ def authorize(ctx: ProviderContext, request: Request, *, openid: bool) -> Respon
     team = q.get("team")
     if team and team not in (access.team_id(ctx), WORKSPACE_DOMAIN):
         return _page("team_not_found", f"No workspace matches '{team}'.", 404)
-    if openid:
+    code_challenge = q.get("code_challenge")
+    code_challenge_method = q.get("code_challenge_method")
+    if flow == "openid":
         if q.get("response_type", "code") != "code":
             return _page("unsupported_response_type", "Only response_type=code is supported.")
         scopes = _split_scopes(q.get("scope")) or ["openid"]
         user_scopes: list[str] = []
         if "openid" not in scopes:
             return _page("invalid_scope", "The openid scope is required.")
+    elif flow == "v2_user":
+        scopes = []
+        user_scopes = _split_scopes(q.get("scope"))
+        if (code_challenge is not None or code_challenge_method is not None) and (
+            not code_challenge or code_challenge_method != "S256"
+        ):
+            return _page("invalid_code_challenge", "PKCE requires a code_challenge and method S256.")
     else:
         scopes = _split_scopes(q.get("scope"))
         user_scopes = _split_scopes(q.get("user_scope"))
@@ -300,13 +385,13 @@ def authorize(ctx: ProviderContext, request: Request, *, openid: bool) -> Respon
         scopes=scopes,
         redirect_uri=redirect_uri,
         nonce=q.get("nonce"),
-        code_challenge=q.get("code_challenge"),
-        code_challenge_method=q.get("code_challenge_method"),
+        code_challenge=code_challenge,
+        code_challenge_method=code_challenge_method,
         extra={
             "slack_user": user["id"],
             "user_scopes": user_scopes,
             "channel": q.get("channel"),
-            "openid": openid,
+            "flow": flow,
         },
     )
     if not redirect_uri:
@@ -357,10 +442,12 @@ def _identity_claims(ctx: ProviderContext, user: dict[str, Any], scopes: list[st
 @api("openid.connect.token", auth=False)
 async def openid_token(call: Call) -> dict[str, Any]:
     ctx, p = call.ctx, call.params
-    client_id, config = authenticate_app(call)
+    client_id, secret = _app_credentials(call)
+    _authenticate_client(ctx, client_id, secret)
+    config = access.app_config(ctx)
     if p.str("grant_type", "authorization_code") != "authorization_code":
         raise SlackError("invalid_grant_type")
-    grant = _redeem_code(call, client_id, openid=True)
+    grant = _redeem_code(call, client_id, _pending_code(call, "openid"))
     uid = grant.extra["slack_user"]
     user = access.user_by_id(ctx, uid)
     assert user is not None
